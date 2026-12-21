@@ -1,0 +1,27 @@
+# MISRA-oriented static analysis configuration (stub).
+#
+# clang-tidy does not implement MISRA C++:2023. This configuration runs the
+# CERT C++ and C++ Core Guidelines checks that are available, as a baseline
+# only. A MISRA compliance claim additionally needs a qualified MISRA checker,
+# a rule mapping, and approved deviations (MISRA Compliance:2020). No such
+# claim is made by this repository.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  cppcoreguidelines-*,
+  misc-*,
+  performance-*,
+  readability-*,
+  clang-analyzer-*
+WarningsAsErrors: ''
+HeaderFilterRegex: 'include/pqfirmware/.*'
+CheckOptions:
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.EnumConstantPrefix: 'k'
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.ConstexprVariablePrefix: 'k'
+  cppcoreguidelines-special-member-functions.AllowMissingMoveFunctions: true
