@@ -8,6 +8,7 @@
 
 #include <array>
 
+#include "pqfw/boot/boot_chain.hpp"
 #include "pqfw/core/static_asserts.hpp"
 #include "pqfw/core/types.hpp"
 #include "pqfw/core/zeroize.hpp"
@@ -45,19 +46,46 @@ class AppFaultResponder final : public fault::IFaultResponder {
 };
 
 // Drives the documented boot sequence: PowerOn -> EarlyHwInit ->
-// IntegrityCheck -> PreOpSelfTests -> Operational.
+// IntegrityCheck -> PreOpSelfTests -> Operational, recording each boot-chain
+// handoff as it completes. The Boot ROM ends after reset-vector and clock
+// bring-up, stage 1 after the image integrity check, and stage 2 after the
+// pre-operational self tests, leaving Application as the terminal stage.
 Result<void> boot_to_operational(fips::FipsFsm& fsm) noexcept {
-  const fips::FipsEvent events[] = {
-      fips::FipsEvent::kResetVectorComplete,
-      fips::FipsEvent::kClockStable,
-      fips::FipsEvent::kIntegrityPass,
-      fips::FipsEvent::kSelfTestsPass,
-  };
-  for (usize index = 0U; index < (sizeof(events) / sizeof(events[0])); ++index) {
-    const Result<void> step = fsm.process(events[index]);
-    if (step.is_err()) {
-      return step;
-    }
+  boot::BootChain chain;
+
+  Result<void> step = fsm.process(fips::FipsEvent::kResetVectorComplete);
+  if (step.is_err()) {
+    return step;
+  }
+  step = fsm.process(fips::FipsEvent::kClockStable);
+  if (step.is_err()) {
+    return step;
+  }
+  step = chain.advance(boot::BootStage::kBootStage1);
+  if (step.is_err()) {
+    return step;
+  }
+
+  step = fsm.process(fips::FipsEvent::kIntegrityPass);
+  if (step.is_err()) {
+    return step;
+  }
+  step = chain.advance(boot::BootStage::kBootStage2);
+  if (step.is_err()) {
+    return step;
+  }
+
+  step = fsm.process(fips::FipsEvent::kSelfTestsPass);
+  if (step.is_err()) {
+    return step;
+  }
+  step = chain.advance(boot::BootStage::kApplication);
+  if (step.is_err()) {
+    return step;
+  }
+
+  if (!chain.is_terminal()) {
+    return Error::kInvalidState;
   }
   return {};
 }

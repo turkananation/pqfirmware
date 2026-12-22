@@ -32,6 +32,8 @@ void test_image_header_rejections();
 void test_image_verifier_paths();
 void test_anti_rollback_counter();
 void test_measured_boot_log();
+void test_boot_chain_forward();
+void test_boot_chain_rejections();
 // fault
 void test_fault_handler_latching();
 void test_cfi_token_chain();
@@ -93,6 +95,8 @@ int main() {
   test_image_verifier_paths();
   test_anti_rollback_counter();
   test_measured_boot_log();
+  test_boot_chain_forward();
+  test_boot_chain_rejections();
 
   test_fault_handler_latching();
   test_cfi_token_chain();

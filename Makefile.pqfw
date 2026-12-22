@@ -37,7 +37,7 @@ PQCORE_LINK := $(PQCORE_LIB) -lpthread -ldl -lm
 PQCORE_TEST_BINARY := $(BUILD)/pqfw_tests_pqcore
 
 FW_ELF := $(BUILD)/pqfw_firmware_sim.elf
-FW_SOURCES := src/app/main_loop.cpp \
+FW_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/sim_host/startup.cpp bsp/sim_host/freestanding_support.cpp
