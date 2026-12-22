@@ -326,7 +326,56 @@ purpose, algorithm and generation; a handle is invalid after zeroize or reset.
 4. A/B update layout and recovery policy.
 5. Attestation key provisioning and its root.
 
-## 8. Non-claims
+## 8. FPGA and ASIC mapping
+
+The accelerator RTL is shared between the SKY130 ASIC and FPGA prototyping;
+only the synthesis/PnR backend changes (`Yosys -> nextpnr` versus
+`Yosys -> OpenROAD -> SKY130`). The firmware must not assume either one: the
+HAL MMIO contract is the same and the memory sizes are parameters.
+
+Measured for the PQCore CSR stub (2026-12-22, build-only, no board):
+
+| Device | Logic | I/O | Memory | fmax (48 MHz constraint) |
+| --- | --- | --- | --- | --- |
+| iCE40 HX8K CT256 | 649 / 7680 cells (8.5%) | 190 / 256 | 0 | 264.55 MHz |
+| ECP5 85F CABGA381 | 818 / 83640 LUT, 362 FF (1%) | 190 / 365 | 0 / 208 BRAM | 231 MHz |
+
+Estimated growth (not measured): a Keccak-f[1600] core is roughly 5-15k
+LUTs, one ML-KEM/ML-DSA NTT pipeline roughly 10-30k, and a full
+multi-algorithm datapath 100-300k. HX8K can host the CSR plus one small hash
+core; ECP5 85F can host the CSR plus Keccak and one NTT; the full device needs
+a large FPGA (Artix-7 200T class or larger).
+
+Memory is the sharp limit: HX8K has about 16 KiB of BRAM, less than the
+64 KiB MMIO window plus the 32 KiB shared-I/O window; ECP5 85F has about
+468 KiB, enough for the window, rings and instruction RAM. The memory wrapper
+must therefore map to BRAM on FPGA and to SRAM macros on ASIC.
+
+Transport: iCE40 has no SerDes (UART/SPI only); ECP5 has serial transceivers
+but no PCIe hard core; PCIe HIL needs a board with PCIe (Zynq/Artix-7 with
+XDMA or a dedicated PCIe-FPGA card).
+
+ASIC-only blocks cannot be mapped: TRNG, PUF, OTP/eFuse, tamper detectors and
+analog. On FPGA they are behavioral models or external parts
+(`bsp/sim_host`), never production equivalents. Clock/reset generation lives
+in a target wrapper with a CDC boundary, not in the core RTL.
+
+Method for keeping one source tree valid for both:
+
+1. Technology-neutral RTL (inferrable logic only; no FPGA primitives, no
+   SKY130 cells).
+2. Parameterized memory sizes so an FPGA target can shrink the MMIO window.
+3. Wrappers for memories (`bram_or_sram`), I/O (`pad_or_pin`) and clocks
+   (`pll_or_mmcm`).
+4. A shared register schema and constraint contract; only the backend differs.
+5. The register-schema checker is the contract test for both flows.
+
+Next steps: an `hw/fpga/ecp5/Makefile` in PQCore (PnR is proven; packing needs
+`prjtrellis`), then a Keccak core beside the CSR stub to measure real LUT
+growth, then the memory wrapper. A bitstream is build-only evidence: without a
+board there is no FPGA run.
+
+## 9. Non-claims
 
 No hardware has been tested. No PUF, OTP, tamper, power-loss or side-channel
 behavior has been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is
