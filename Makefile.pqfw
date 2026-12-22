@@ -1,0 +1,132 @@
+# pqfirmware layered core (P1/P2) build.
+#
+# Kept separate from the root Makefile so the host-sim work owned by another
+# change is never modified. Usage:
+#   make -f Makefile.pqfw test
+#   make -f Makefile.pqfw test-sanitize
+#   make -f Makefile.pqfw firmware
+#   make -f Makefile.pqfw check
+#   make -f Makefile.pqfw clean
+
+CXX ?= g++
+CXXFLAGS ?= -O2 -g
+
+CPPFLAGS += -Iinclude
+TEST_CPPFLAGS := -Ibsp -Itests/unit -DPQFW_FAULT_INJECTION
+LANGUAGE := -std=c++17 -fno-exceptions -fno-rtti
+WARNINGS := -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
+	-Wold-style-cast -Wshadow -Wnon-virtual-dtor -Wswitch-enum
+COMMON_FLAGS := $(LANGUAGE) $(WARNINGS) $(CXXFLAGS)
+
+BUILD := build-pqfw
+LIB_SOURCES := $(shell find src/core src/crypto src/fips src/protocol src/boot src/fault -name '*.cpp' 2>/dev/null)
+BSP_SOURCES := $(shell find bsp/sim_host -maxdepth 1 -name 'sim_*.cpp' 2>/dev/null)
+TEST_SOURCES := $(shell find tests/unit tests/fault_inject -name '*.cpp' 2>/dev/null)
+HEADERS := $(shell find include/pqfw bsp -name '*.hpp' 2>/dev/null)
+
+TEST_BINARY := $(BUILD)/pqfw_tests
+SANITIZE_BINARY := $(BUILD)/pqfw_tests_sanitize
+SANITIZE_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
+
+# Real pqcore engine for the host simulation. The freestanding firmware image
+# never links it: it takes a null engine table and fails closed.
+PQCORE_ROOT ?= ../pqcore
+PQCORE_LIB := $(PQCORE_ROOT)/target/release/libpqcore_ffi.a
+PQCORE_FLAGS := -DPQFW_HAVE_PQCORE -I$(PQCORE_ROOT)/include
+PQCORE_LINK := $(PQCORE_LIB) -lpthread -ldl -lm
+PQCORE_TEST_BINARY := $(BUILD)/pqfw_tests_pqcore
+
+FW_ELF := $(BUILD)/pqfw_firmware_sim.elf
+FW_SOURCES := src/app/main_loop.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	bsp/sim_host/startup.cpp bsp/sim_host/freestanding_support.cpp
+FW_OBJECTS := $(patsubst %.cpp,$(BUILD)/fw/%.o,$(FW_SOURCES))
+FW_FLAGS := $(COMMON_FLAGS) -ffreestanding -fno-stack-protector -fno-pie \
+	-fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections \
+	-fdata-sections -DPQFW_FREESTANDING_IMAGE
+
+SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
+SU_DIR := $(BUILD)/su
+
+.PHONY: all test test-pqcore test-sanitize firmware run-firmware stack check \
+	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
+	pqcore-engine
+
+all: test
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(COMMON_FLAGS) $(LIB_SOURCES) $(BSP_SOURCES) \
+		$(TEST_SOURCES) -o $@
+
+test: $(TEST_BINARY)
+	./$(TEST_BINARY)
+
+# Same suite linked against the real pqcore C ABI; pqcore-only tests are
+# compiled in by PQFW_HAVE_PQCORE. The phony prerequisite keeps the engine
+# fresh: cargo is incremental, and the binary is relinked when it changes.
+pqcore-engine:
+	cd $(PQCORE_ROOT) && cargo build --release -p pqcore-ffi --locked
+
+$(PQCORE_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-engine
+	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(PQCORE_FLAGS) $(COMMON_FLAGS) \
+		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(PQCORE_LINK) -o $@
+
+test-pqcore: $(PQCORE_TEST_BINARY)
+	./$(PQCORE_TEST_BINARY)
+
+test-sanitize: | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(COMMON_FLAGS) $(SANITIZE_FLAGS) $(LIB_SOURCES) \
+		$(BSP_SOURCES) $(TEST_SOURCES) -o $(SANITIZE_BINARY)
+	./$(SANITIZE_BINARY)
+
+firmware: $(FW_ELF)
+
+# The host-sim ELF must actually execute, not just link. This catches entry
+# and ABI-alignment mistakes that a static check cannot see.
+run-firmware: firmware
+	./$(FW_ELF)
+
+$(BUILD)/fw/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(FW_FLAGS) -c $< -o $@
+
+$(FW_ELF): $(FW_OBJECTS) linker/host_sim.ld
+	$(CXX) $(FW_FLAGS) -nostdlib -no-pie -static -T linker/host_sim.ld -Wl,--gc-sections \
+		-Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(BUILD)/pqfw_firmware_sim.map $(FW_OBJECTS) -o $@
+
+stack: $(SU_OBJECTS)
+	python3 scripts/check_stack_budget.py --su-dir $(SU_DIR) --budget 65536 \
+		--linker-script linker/host_sim.ld --elf $(FW_ELF)
+
+$(BUILD)/su/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(FW_FLAGS) -fstack-usage -c $< -o $@
+
+check: check-layers check-abi check-no-heap check-stack check-misra run-firmware
+
+check-layers:
+	python3 scripts/check_layer_deps.py
+
+check-abi:
+	python3 scripts/check_abi_sync.py
+
+check-no-heap: firmware
+	python3 scripts/check_no_heap.py $(FW_ELF) linker/host_sim.ld
+
+check-stack: firmware stack
+
+check-misra:
+	python3 scripts/check_misra_baseline.py
+
+tidy:
+	@command -v clang-tidy >/dev/null 2>&1 || { \
+		echo "clang-tidy is not installed" >&2; exit 1; }
+	clang-tidy $(LIB_SOURCES) -- $(CPPFLAGS) $(COMMON_FLAGS)
+
+clean:
+	rm -rf $(BUILD)

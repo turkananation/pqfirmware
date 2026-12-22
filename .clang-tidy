@@ -15,7 +15,8 @@ Checks: >
   readability-*,
   clang-analyzer-*
 WarningsAsErrors: ''
-HeaderFilterRegex: 'include/pqfirmware/.*'
+# Vendor headers are generated elsewhere and are not ours to tidy.
+HeaderFilterRegex: 'include/pqfirmware/[a-z_]+\.hpp'
 CheckOptions:
   readability-identifier-naming.NamespaceCase: lower_case
   readability-identifier-naming.ClassCase: CamelCase

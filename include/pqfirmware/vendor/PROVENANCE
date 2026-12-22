@@ -1,0 +1,6 @@
+# Provenance of the vendored pqforge_hal register contract.
+# source-tag: v0.2.0
+# Format: sha256  path-relative-to-pqfirmware
+# Regenerate with scripts/sync-pqforge-hal-regs.sh after pqforge_hal changes.
+4b466746e0f3e93932ea7aeac3e207720c607b2a2e1c6f6de1f1d8c3e076411e  include/pqfirmware/vendor/pqforge_hal_regs.hpp
+1e8006158408d8022145705c5a8518c11a396d242d816892a5c59ff5f2c10161  ../pqforge_hal/register_schema.toml

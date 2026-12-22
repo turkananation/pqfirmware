@@ -1,4 +1,8 @@
 build/
-build-cmake/
+build-*/
 *.o
 *.a
+*.elf
+*.bin
+*.hex
+compile_commands.json

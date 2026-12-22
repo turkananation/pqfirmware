@@ -1,6 +1,8 @@
 #ifndef PQFirmware_ACCELERATOR_HPP
 #define PQFirmware_ACCELERATOR_HPP
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,17 +13,33 @@
 
 namespace pqfirmware {
 
-// Descriptor/completion boundary around a deterministic, NON-cryptographic
-// simulated engine. It checks the same structural rules as the HAL contract:
-// monotonic sequence, known opcode, zero reserved fields, aligned in-window
-// addresses, and bounded lengths.
+// Deterministic, NON-cryptographic kernel model. It applies the same structural
+// rules as the HAL contract and a documented invertible word transform over the
+// shared-I/O window. It is not an algorithm and makes no cryptographic claim.
+class KernelEngine {
+ public:
+  explicit KernelEngine(SimulatedHal& hal) noexcept : hal_(hal) {}
+
+  [[nodiscard]] Status execute(const Descriptor& descriptor,
+                               Completion& completion) noexcept;
+
+  // Exposed so tests can compute the expected transform without duplicating
+  // the constants. Not a cryptographic function.
+  [[nodiscard]] static std::uint32_t transform(Opcode opcode, std::uint32_t value) noexcept;
+
+ private:
+  SimulatedHal& hal_;
+};
+
+// Bounded descriptor queue in front of the kernel engine. Kept for the
+// queue-level tests; the full host-sim path is CommandRouter.
 class SimulatedAccelerator {
  public:
   static constexpr std::size_t kQueueDepth = 8U;
-  static constexpr std::uint32_t kSharedIoBytes =
-      static_cast<std::uint32_t>(SimulatedHal::kSharedIoWords) * 4U;
+  static constexpr std::uint32_t kSharedIoBytes = hal_regs::kSharedIoBytes;
 
-  explicit SimulatedAccelerator(SimulatedHal& hal) noexcept : hal_(hal) {}
+  explicit SimulatedAccelerator(SimulatedHal& hal) noexcept;
+
   SimulatedAccelerator(const SimulatedAccelerator&) = delete;
   SimulatedAccelerator& operator=(const SimulatedAccelerator&) = delete;
   SimulatedAccelerator(SimulatedAccelerator&&) = delete;
@@ -42,15 +60,12 @@ class SimulatedAccelerator {
   [[nodiscard]] std::uint32_t next_sequence() const noexcept;
 
  private:
-  [[nodiscard]] Status validate(const Descriptor& descriptor) const noexcept;
-  [[nodiscard]] Status execute(const Descriptor& descriptor,
-                               Completion& completion) noexcept;
-  [[nodiscard]] static std::uint32_t rotate_left(std::uint32_t value,
-                                                std::uint32_t amount) noexcept;
-
   SimulatedHal& hal_;
-  Ring<Descriptor, kQueueDepth> pending_{};
-  Ring<Completion, kQueueDepth> completed_{};
+  KernelEngine engine_;
+  std::array<std::atomic<std::uint32_t>, kQueueDepth * H2dRing::kWords> pending_storage_{};
+  std::array<std::atomic<std::uint32_t>, kQueueDepth * D2hRing::kWords> completed_storage_{};
+  SpscRing<Descriptor, kQueueDepth> pending_;
+  SpscRing<Completion, kQueueDepth> completed_;
   std::uint32_t next_sequence_ = 1U;
 };
 

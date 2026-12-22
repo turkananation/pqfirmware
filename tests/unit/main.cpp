@@ -1,0 +1,135 @@
+#include <cstdio>
+
+#include "test_support.hpp"
+
+// core
+void test_types_checked_math();
+void test_result_and_span();
+void test_constant_time_helpers();
+void test_crc32c_vectors();
+// zeroize
+void test_zeroize_bytes_and_guard();
+void test_zeroize_controller_walk();
+// fips
+void test_fsm_legal_sequence();
+void test_fsm_illegal_transitions();
+void test_fsm_transition_matrix();
+void test_fsm_service_gate();
+void test_fsm_hamming_separation();
+void test_service_indicator_layout();
+void test_error_latch_redundancy();
+void test_self_test_schedule();
+// protocol
+void test_frame_roundtrip();
+void test_frame_rejections();
+void test_replay_window_order();
+void test_spsc_ring_fifo();
+void test_audit_log_chain();
+void test_command_router_dispatch();
+// boot
+void test_image_header_roundtrip();
+void test_image_header_rejections();
+void test_image_verifier_paths();
+void test_anti_rollback_counter();
+void test_measured_boot_log();
+// fault
+void test_fault_handler_latching();
+void test_cfi_token_chain();
+void test_redundant_comparison();
+void test_stack_canary_and_watermark();
+void test_mpu_policy_validation();
+// bsp
+void test_mmio_window_contract();
+void test_mmio_access_policy();
+void test_mmio_otp_oneway();
+void test_mmio_key_vault_zeroize();
+void test_sim_drivers();
+void test_mmio_security_registers();
+void test_mmio_watchdog_window();
+void test_mmio_fault_inject_policy();
+void test_mmio_doorbell_notifications();
+// crypto
+void test_entropy_manager_boundary();
+void test_lms_state_store_paths();
+void test_key_slot_table();
+void test_cast_and_pct_runners();
+// fault injection
+void test_fi_fsm_bitflip();
+void test_fi_zeroize_stuck_region();
+void test_fi_counter_corruption();
+// pqcore binding (real engine when linked)
+void test_pqcore_binding_fail_closed();
+void test_pqcore_image_boot();
+void test_pqcore_pct_and_cast();
+void test_pqcore_lms_routing();
+
+int main() {
+  test_types_checked_math();
+  test_result_and_span();
+  test_constant_time_helpers();
+  test_crc32c_vectors();
+
+  test_zeroize_bytes_and_guard();
+  test_zeroize_controller_walk();
+
+  test_fsm_legal_sequence();
+  test_fsm_illegal_transitions();
+  test_fsm_transition_matrix();
+  test_fsm_service_gate();
+  test_fsm_hamming_separation();
+  test_service_indicator_layout();
+  test_error_latch_redundancy();
+  test_self_test_schedule();
+
+  test_frame_roundtrip();
+  test_frame_rejections();
+  test_replay_window_order();
+  test_spsc_ring_fifo();
+  test_audit_log_chain();
+  test_command_router_dispatch();
+
+  test_image_header_roundtrip();
+  test_image_header_rejections();
+  test_image_verifier_paths();
+  test_anti_rollback_counter();
+  test_measured_boot_log();
+
+  test_fault_handler_latching();
+  test_cfi_token_chain();
+  test_redundant_comparison();
+  test_stack_canary_and_watermark();
+  test_mpu_policy_validation();
+
+  test_mmio_window_contract();
+  test_mmio_access_policy();
+  test_mmio_otp_oneway();
+  test_mmio_key_vault_zeroize();
+  test_sim_drivers();
+  test_mmio_security_registers();
+  test_mmio_watchdog_window();
+  test_mmio_fault_inject_policy();
+  test_mmio_doorbell_notifications();
+
+  test_entropy_manager_boundary();
+  test_lms_state_store_paths();
+  test_key_slot_table();
+  test_cast_and_pct_runners();
+
+  test_fi_fsm_bitflip();
+  test_fi_zeroize_stuck_region();
+  test_fi_counter_corruption();
+
+  test_pqcore_binding_fail_closed();
+  test_pqcore_image_boot();
+  test_pqcore_pct_and_cast();
+  test_pqcore_lms_routing();
+
+  std::printf("pqfw layered host tests: %u checks, %u failures\n",
+              pqfw::test::checks, pqfw::test::failures);
+  if (pqfw::test::failures != 0U) {
+    std::printf("RESULT: FAIL\n");
+    return 1;
+  }
+  std::printf("RESULT: PASS\n");
+  return 0;
+}
