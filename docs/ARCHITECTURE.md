@@ -47,8 +47,9 @@ object is deleted through a base with a non-virtual destructor.
 
 ## 3. BSP
 
-- `bsp/common/reg_accessor.hpp` - `Reg32<Address>`, the single place where an
-  integer becomes a `volatile` register pointer (deviation DEV-MMIO-001).
+- `bsp/common/reg_accessor.hpp` - `Reg32<Address>` / `Reg8<Address>`, the
+  single place where an integer becomes a `volatile` register pointer
+  (deviation DEV-MMIO-001).
 - `bsp/common/linker_symbols.hpp` - the symbols exported by the linker
   script.
 - `bsp/sim_host/` - functional host models: the 64 KiB MMIO register window,

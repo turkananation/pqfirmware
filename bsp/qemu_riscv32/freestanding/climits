@@ -1,0 +1,10 @@
+#ifndef PQFW_FREESTANDING_CLIMITS
+#define PQFW_FREESTANDING_CLIMITS
+
+// Minimal <climits> for the bare-metal RISC-V toolchain (no libstdc++).
+// In C++ these are macros at global scope, so the C header is the whole
+// interface (CHAR_BIT is what the firmware asserts on).
+
+#include <limits.h>
+
+#endif  // PQFW_FREESTANDING_CLIMITS

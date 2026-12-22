@@ -1,0 +1,85 @@
+#ifndef PQFW_FREESTANDING_TYPE_TRAITS
+#define PQFW_FREESTANDING_TYPE_TRAITS
+
+// Minimal <type_traits> for the bare-metal RISC-V toolchain (no libstdc++).
+//
+// Only the traits used by the firmware sources linked into the RV32 image are
+// provided. They are the standard definitions, not approximations, so the
+// static assertions they feed keep their meaning. Extend this file when a new
+// trait is needed; do not weaken an existing definition.
+
+namespace std {
+
+template <bool B>
+struct integral_constant {
+  static constexpr bool value = B;
+  using type = integral_constant;
+  using value_type = bool;
+  constexpr operator bool() const noexcept { return value; }
+};
+
+using true_type = integral_constant<true>;
+using false_type = integral_constant<false>;
+
+template <typename T>
+struct is_const : false_type {};
+template <typename T>
+struct is_const<const T> : true_type {};
+
+template <typename T>
+struct is_integral : false_type {};
+template <>
+struct is_integral<bool> : true_type {};
+template <>
+struct is_integral<char> : true_type {};
+template <>
+struct is_integral<signed char> : true_type {};
+template <>
+struct is_integral<unsigned char> : true_type {};
+template <>
+struct is_integral<short> : true_type {};
+template <>
+struct is_integral<unsigned short> : true_type {};
+template <>
+struct is_integral<int> : true_type {};
+template <>
+struct is_integral<unsigned int> : true_type {};
+template <>
+struct is_integral<long> : true_type {};
+template <>
+struct is_integral<unsigned long> : true_type {};
+template <>
+struct is_integral<long long> : true_type {};
+template <>
+struct is_integral<unsigned long long> : true_type {};
+template <>
+struct is_integral<wchar_t> : true_type {};
+template <>
+struct is_integral<char16_t> : true_type {};
+template <>
+struct is_integral<char32_t> : true_type {};
+
+template <typename T>
+struct is_signed
+    : integral_constant<is_integral<T>::value && (T(-1) < T(0))> {};
+
+template <typename T>
+struct is_unsigned
+    : integral_constant<is_integral<T>::value && !is_signed<T>::value> {};
+
+template <typename T>
+struct is_trivially_copyable
+    : integral_constant<__is_trivially_copyable(T)> {};
+
+template <bool B, typename T = void>
+struct enable_if {};
+template <typename T>
+struct enable_if<true, T> {
+  using type = T;
+};
+template <bool B, typename T = void>
+using enable_if_t = typename enable_if<B, T>::type;
+
+}  // namespace std
+
+#endif  // PQFW_FREESTANDING_TYPE_TRAITS

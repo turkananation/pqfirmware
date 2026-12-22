@@ -191,8 +191,15 @@ Result<u32> run_session() noexcept {
 }  // namespace app
 }  // namespace pqfw
 
-// C entry point called by _start in bsp/sim_host/startup.cpp.
-extern "C" void pqfw_app_main() {
+// C entry point called by _start in bsp/sim_host/startup.cpp and
+// bsp/qemu_riscv32/startup.cpp. The return value is the pass code: 0 on
+// success, otherwise the pqfw Error value that ended the session. The
+// host-sim startup ignores it (it exits 0 by design); the RV32 startup maps
+// it onto the SiFive test finisher.
+extern "C" int pqfw_app_main() {
   const pqfw::Result<pqfw::u32> session = pqfw::app::run_session();
-  static_cast<void>(session);
+  if (session.is_err()) {
+    return static_cast<int>(session.error());
+  }
+  return 0;
 }

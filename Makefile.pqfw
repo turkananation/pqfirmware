@@ -46,12 +46,33 @@ FW_FLAGS := $(COMMON_FLAGS) -ffreestanding -fno-stack-protector -fno-pie \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections \
 	-fdata-sections -DPQFW_FREESTANDING_IMAGE
 
+# RV32IMAC bare-metal target for qemu-system-riscv32 `virt`. The image is
+# -nostdlib, uses the RISC-V ELF cross compiler, and reuses the freestanding
+# support routines (memcpy/memset/...) already provided for the host-sim ELF.
+# -msmall-data-limit=0 keeps the image free of gp-relative small-data
+# addressing, so startup does not need to initialize gp.
+RISCV_CXX ?= riscv64-unknown-elf-g++
+RISCV_QEMU ?= qemu-system-riscv32
+RISCV_ARCH := -march=rv32imac -mabi=ilp32 -msmall-data-limit=0
+RV32_BUILD := $(BUILD)/rv32
+RV32_ELF := $(RV32_BUILD)/pqfw_firmware_rv32.elf
+RV32_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	bsp/qemu_riscv32/startup.cpp bsp/qemu_riscv32/boot.cpp \
+	bsp/qemu_riscv32/uart16550.cpp bsp/sim_host/freestanding_support.cpp
+RV32_OBJECTS := $(patsubst %.cpp,$(RV32_BUILD)/%.o,$(RV32_SOURCES))
+RV32_FLAGS := $(COMMON_FLAGS) $(RISCV_ARCH) -ffreestanding -fno-stack-protector \
+	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
+	-isystem bsp/qemu_riscv32/freestanding
+
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
 SU_DIR := $(BUILD)/su
 
 .PHONY: all test test-pqcore test-sanitize firmware run-firmware stack check \
 	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
-	pqcore-engine
+	pqcore-engine firmware-riscv32 run-firmware-riscv32
 
 all: test
 
@@ -98,6 +119,23 @@ $(FW_ELF): $(FW_OBJECTS) linker/host_sim.ld
 	$(CXX) $(FW_FLAGS) -nostdlib -no-pie -static -T linker/host_sim.ld -Wl,--gc-sections \
 		-Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(BUILD)/pqfw_firmware_sim.map $(FW_OBJECTS) -o $@
+
+# RV32IMAC image: freestanding RV32 startup + shared app, qemu `virt` layout.
+firmware-riscv32: $(RV32_ELF)
+
+# qemu exits with the status written to the SiFive test finisher by _start
+# (exit 0 on pass), so a failing boot fails this make target.
+run-firmware-riscv32: firmware-riscv32
+	$(RISCV_QEMU) -machine virt -bios none -kernel $(RV32_ELF) -nographic
+
+$(RV32_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -c $< -o $@
+
+$(RV32_ELF): $(RV32_OBJECTS) linker/qemu_riscv32.ld
+	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -T linker/qemu_riscv32.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(RV32_BUILD)/pqfw_firmware_rv32.map $(RV32_OBJECTS) -o $@
 
 stack: $(SU_OBJECTS)
 	python3 scripts/check_stack_budget.py --su-dir $(SU_DIR) --budget 65536 \

@@ -1,0 +1,51 @@
+#ifndef PQFW_FREESTANDING_ARRAY
+#define PQFW_FREESTANDING_ARRAY
+
+// Minimal <array> for the bare-metal RISC-V toolchain (no libstdc++).
+//
+// std::array is an aggregate with exactly one member, so brace initialization
+// and element-wise initialization behave as in libstdc++. The host build
+// keeps the real header.
+
+#include <cstddef>
+
+namespace std {
+
+template <typename T, size_t N>
+struct array {
+  using value_type = T;
+  using size_type = size_t;
+
+  T elements[N];
+
+  constexpr T& operator[](size_type index) noexcept { return elements[index]; }
+  constexpr const T& operator[](size_type index) const noexcept {
+    return elements[index];
+  }
+
+  constexpr T* data() noexcept { return elements; }
+  constexpr const T* data() const noexcept { return elements; }
+
+  constexpr size_type size() const noexcept { return N; }
+  constexpr bool empty() const noexcept { return N == 0U; }
+
+  constexpr T& front() noexcept { return elements[0]; }
+  constexpr const T& front() const noexcept { return elements[0]; }
+  constexpr T& back() noexcept { return elements[N - 1U]; }
+  constexpr const T& back() const noexcept { return elements[N - 1U]; }
+
+  constexpr T* begin() noexcept { return elements; }
+  constexpr const T* begin() const noexcept { return elements; }
+  constexpr T* end() noexcept { return elements + N; }
+  constexpr const T* end() const noexcept { return elements + N; }
+
+  void fill(const T& value) noexcept {
+    for (size_type index = 0U; index < N; ++index) {
+      elements[index] = value;
+    }
+  }
+};
+
+}  // namespace std
+
+#endif  // PQFW_FREESTANDING_ARRAY

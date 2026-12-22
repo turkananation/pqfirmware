@@ -1,0 +1,16 @@
+#ifndef PQFW_FREESTANDING_CSTDDEF
+#define PQFW_FREESTANDING_CSTDDEF
+
+// Minimal <cstddef> for the bare-metal RISC-V toolchain, which ships no
+// libstdc++ headers. Only the C++17 freestanding subset used by the firmware
+// is provided; the host build keeps using the real libstdc++.
+
+#include <stddef.h>
+
+namespace std {
+using ::ptrdiff_t;
+using ::size_t;
+using nullptr_t = decltype(nullptr);
+}  // namespace std
+
+#endif  // PQFW_FREESTANDING_CSTDDEF

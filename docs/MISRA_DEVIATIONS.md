@@ -7,7 +7,7 @@ qualified commercial MISRA checker has been run. `docs/misra.md` and
 
 | ID | Location | Rule area | Justification | Status |
 | --- | --- | --- | --- | --- |
-| DEV-MMIO-001 | `bsp/common/reg_accessor.hpp` | Pointer conversions / integer-to-pointer | Hardware registers are at fixed physical addresses. The conversion is confined to `Reg32<Address>::pointer()` and every access is volatile and aligned. | Recorded, unapproved |
+| DEV-MMIO-001 | `bsp/common/reg_accessor.hpp` | Pointer conversions / integer-to-pointer | Hardware registers are at fixed physical addresses. The conversion is confined to `Reg32<Address>::pointer()` (32-bit registers) and `Reg8<Address>::pointer()` (byte-wide registers, e.g. the 16550 UART), and every access is volatile and aligned. | Recorded, unapproved |
 | DEV-ZERO-001 | `include/pqfw/core/zeroize.hpp` | Pointer conversions | Zeroization must write through `volatile` byte pointers and defeat dead-store elimination. Confined to this header with a compiler memory clobber. | Recorded, unapproved |
 | DEV-ASM-001 | `bsp/sim_host/startup.cpp` | Inline assembly | The freestanding host-sim image needs a raw `_start` and a host exit syscall; there is no libc. Two instructions, guarded per architecture. | Recorded, unapproved |
 | DEV-TRAP-001 | `include/pqfw/core/types.hpp` | Error handling | `trap()` uses `__builtin_trap()` for violated invariants on a security path where returning is worse than halting. Only reachable after a broken invariant. | Recorded, unapproved |

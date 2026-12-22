@@ -155,3 +155,73 @@ Commands run in the host simulation:
 
 This result supersedes the "not yet used" note in section 2 and the
 next-slice entry in section 5.
+
+## 7. Result - RV32IMAC boot under qemu-system-riscv32 (M1)
+
+Status: implemented and run. qemu models a generic RISC-V `virt` machine, not
+the PQForge device: this proves a real bare-metal RISC-V entry, linker script,
+startup and UART/test-exit path. It says nothing about timing, interrupts,
+power, tamper or the PQ accelerator.
+
+Files added:
+
+| File | Purpose |
+| --- | --- |
+| `bsp/qemu_riscv32/startup.cpp` | `_start`: installs `sp` from `_estack`, copies `.data`, clears `.bss`, calls `pqfw_boot_main`, writes the SiFive test finisher |
+| `bsp/qemu_riscv32/boot.cpp` | boot main: UART banner, runs the shared application session, returns the pass code |
+| `bsp/qemu_riscv32/uart16550.hpp/.cpp` | polled 8N1 16550 TX on UART0 at `0x1000_0000` (diagnostics only) |
+| `bsp/qemu_riscv32/freestanding/` | minimal `<cstddef>`, `<cstdint>`, `<climits>`, `<type_traits>`, `<array>`: the bare-metal toolchain ships no libstdc++ headers, and these are the only ones the RV32-linked subset needs |
+| `linker/qemu_riscv32.ld` | qemu `virt` layout: RAM at `0x8000_0000`, code/rodata/data/bss, CSP and canary reservations, 64 KiB stack, heap trap |
+
+`Makefile.pqfw` gained `firmware-riscv32` and `run-firmware-riscv32`. The image
+is built with `riscv64-unknown-elf-g++ -march=rv32imac -mabi=ilp32
+-msmall-data-limit=0 -ffreestanding -fno-exceptions -fno-rtti -nostdlib`, the
+same `-Werror` warning set as the host build, and reuses the host-sim
+application session and `bsp/sim_host/freestanding_support.cpp`
+(memcpy/memset/memmove/memcmp). `-msmall-data-limit=0` keeps `gp`-relative
+small-data addressing out of the image, so startup does not need to set `gp`.
+
+Memory layout (`linker/qemu_riscv32.ld`; qemu `virt`):
+
+| Region | Address | Size |
+| --- | --- | --- |
+| RAM (whole image) | `0x8000_0000` | 1 MiB claimed of qemu's 128 MiB |
+| `.text` (start of image, entry `_start`) | `0x8000_0000` | 2600 bytes in this build |
+| `.data`, `.bss`, `.csp_ram` | after `.text` | 0 bytes each in this build |
+| `.stack` | after `.bss` | 64 KiB (normative budget) |
+| `.canary` | above the stack | reservation, 0 bytes used |
+| UART0 16550 | `0x1000_0000` | 8 byte-wide registers |
+| SiFive test finisher | `0x0010_0000` | one 32-bit word |
+
+Commands (riscv64-unknown-elf-g++ 13.2.0, qemu-system-riscv32 8.2.2):
+
+```sh
+make -f Makefile.pqfw firmware-riscv32
+make -f Makefile.pqfw run-firmware-riscv32
+```
+
+`run-firmware-riscv32` expands to:
+
+```sh
+qemu-system-riscv32 -machine virt -bios none -kernel build-pqfw/rv32/pqfw_firmware_rv32.elf -nographic
+```
+
+UART output:
+
+```text
+PQFirmware M1: RV32IMAC on qemu-system-riscv32 virt
+uart0: 16550 @ 0x10000000, test finisher @ 0x00100000
+boot: PASS
+```
+
+qemu exit code: **0**. `_start` writes `0x5555` to the test finisher on a pass.
+On failure it writes `(code << 16) | 0x3333`, which qemu turns into exit code
+`code` (a throwaway stub writing `0x0005_3333` was verified to exit 5).
+
+Regression: `make -f Makefile.pqfw test` still passes (3298 checks, 0
+failures) and `make -f Makefile.pqfw firmware` still links and exits 0.
+
+Limitations: no interrupts, timer, MMU/PMP or PQ accelerator are exercised;
+the CSP and canary regions are reservations without hardware protection on
+qemu; the current image has empty `.data`/`.bss`, and startup handles both
+when they become non-empty.

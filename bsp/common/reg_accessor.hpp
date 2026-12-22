@@ -1,16 +1,34 @@
 #ifndef PQFW_BSP_COMMON_REG_ACCESSOR_HPP
 #define PQFW_BSP_COMMON_REG_ACCESSOR_HPP
 
-// Typed 32-bit MMIO register accessor.
+// Typed MMIO register accessors (32-bit and 8-bit).
 //
 // MISRA deviation DEV-MMIO-001: the integer-to-volatile-pointer conversion is
-// confined to Reg32::pointer(). No other firmware code performs it. Accesses
-// are volatile, naturally aligned, and never wider than the register.
+// confined to Reg32::pointer() and Reg8::pointer(). No other firmware code
+// performs it. Accesses are volatile, naturally aligned, and never wider than
+// the register.
 
 #include "pqfw/core/types.hpp"
 
 namespace pqfw {
 namespace bsp {
+
+// Byte-wide register, for devices whose registers are 1 byte apart (for
+// example the 16550 UART). 8-bit registers have no alignment constraint.
+template <uptr Address>
+class Reg8 {
+ public:
+  [[nodiscard]] static u8 read() noexcept { return *pointer(); }
+  static void write(u8 value) noexcept { *pointer() = value; }
+
+  [[nodiscard]] static constexpr uptr address() noexcept { return Address; }
+
+ private:
+  static volatile u8* pointer() noexcept {
+    // DEV-MMIO-001: sanctioned conversion for byte-wide registers.
+    return reinterpret_cast<volatile u8*>(Address);
+  }
+};
 
 template <uptr Address>
 class Reg32 {

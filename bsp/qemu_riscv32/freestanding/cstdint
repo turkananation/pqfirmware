@@ -1,0 +1,24 @@
+#ifndef PQFW_FREESTANDING_CSTDINT
+#define PQFW_FREESTANDING_CSTDINT
+
+// Minimal <cstdint> for the bare-metal RISC-V toolchain (no libstdc++).
+// The toolchain's C <stdint.h> is the source of the definitions.
+
+#include <stdint.h>
+
+namespace std {
+using ::int8_t;
+using ::int16_t;
+using ::int32_t;
+using ::int64_t;
+using ::uint8_t;
+using ::uint16_t;
+using ::uint32_t;
+using ::uint64_t;
+using ::intptr_t;
+using ::uintptr_t;
+using ::intmax_t;
+using ::uintmax_t;
+}  // namespace std
+
+#endif  // PQFW_FREESTANDING_CSTDINT
