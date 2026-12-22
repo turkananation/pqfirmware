@@ -67,12 +67,73 @@ RV32_FLAGS := $(COMMON_FLAGS) $(RISCV_ARCH) -ffreestanding -fno-stack-protector 
 	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
 	-isystem bsp/qemu_riscv32/freestanding
 
+# RV64GC bare-metal target for qemu-system-riscv64 `virt`. It reuses the RV32
+# 16550 UART driver and the freestanding header shims. -mcmodel=medany is
+# required: the image is linked at 0x8000_0000, which is outside the signed
+# 32-bit address range that medlow absolute addressing sign-extends correctly
+# on RV64.
+RISCV64_CXX ?= riscv64-unknown-elf-g++
+RISCV64_QEMU ?= qemu-system-riscv64
+RISCV64_ARCH := -march=rv64gc -mabi=lp64d -mcmodel=medany -msmall-data-limit=0
+RV64_BUILD := $(BUILD)/rv64
+RV64_ELF := $(RV64_BUILD)/pqfw_firmware_rv64.elf
+RV64_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	bsp/qemu_riscv64/startup.cpp bsp/qemu_riscv64/boot.cpp \
+	bsp/qemu_riscv32/uart16550.cpp bsp/sim_host/freestanding_support.cpp
+RV64_OBJECTS := $(patsubst %.cpp,$(RV64_BUILD)/%.o,$(RV64_SOURCES))
+RV64_FLAGS := $(COMMON_FLAGS) $(RISCV64_ARCH) -ffreestanding -fno-stack-protector \
+	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
+	-isystem bsp/qemu_riscv32/freestanding
+
+# Cross-compiled host-sim ELF for qemu user-mode emulation. Same sources,
+# flags and linker/host_sim.ld as the native firmware; only the compiler (and
+# therefore the target architecture) changes. These run as Linux processes
+# under qemu-<arch>, not as bare-metal images.
+AARCH64_CXX ?= aarch64-linux-gnu-g++
+AARCH64_QEMU ?= qemu-aarch64
+AARCH64_SYSROOT ?= /usr/aarch64-linux-gnu
+AARCH64_BUILD := $(BUILD)/aarch64
+AARCH64_ELF := $(AARCH64_BUILD)/pqfw_firmware_aarch64.elf
+AARCH64_OBJECTS := $(patsubst %.cpp,$(AARCH64_BUILD)/%.o,$(FW_SOURCES))
+
+S390X_CXX ?= s390x-linux-gnu-g++
+S390X_QEMU ?= qemu-s390x
+S390X_SYSROOT ?= /usr/s390x-linux-gnu
+S390X_BUILD := $(BUILD)/s390x
+S390X_ELF := $(S390X_BUILD)/pqfw_firmware_s390x.elf
+S390X_OBJECTS := $(patsubst %.cpp,$(S390X_BUILD)/%.o,$(FW_SOURCES))
+
+# Cortex-M3 bare-metal target for qemu-system-arm `mps2-an385`. Minimal
+# vector table plus reset handler; console and exit use ARM semihosting
+# (-semihosting), not a UART.
+ARM_CXX ?= arm-none-eabi-g++
+ARM_QEMU ?= qemu-system-arm
+ARM_ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
+ARM_BUILD := $(BUILD)/arm
+ARM_ELF := $(ARM_BUILD)/pqfw_firmware_cortexm3.elf
+ARM_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	bsp/qemu_arm_mps2/startup.cpp bsp/qemu_arm_mps2/boot.cpp \
+	bsp/sim_host/freestanding_support.cpp
+ARM_OBJECTS := $(patsubst %.cpp,$(ARM_BUILD)/%.o,$(ARM_SOURCES))
+ARM_FLAGS := $(COMMON_FLAGS) $(ARM_ARCH) -ffreestanding -fno-stack-protector \
+	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib
+
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
 SU_DIR := $(BUILD)/su
 
 .PHONY: all test test-pqcore test-sanitize firmware run-firmware stack check \
 	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
-	pqcore-engine firmware-riscv32 run-firmware-riscv32
+	pqcore-engine firmware-riscv32 run-firmware-riscv32 \
+	firmware-riscv64 run-firmware-riscv64 \
+	firmware-aarch64 run-firmware-aarch64 \
+	firmware-s390x run-firmware-s390x \
+	firmware-arm-cortexm3 run-firmware-arm-cortexm3
 
 all: test
 
@@ -136,6 +197,68 @@ $(RV32_ELF): $(RV32_OBJECTS) linker/qemu_riscv32.ld
 	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -T linker/qemu_riscv32.ld \
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(RV32_BUILD)/pqfw_firmware_rv32.map $(RV32_OBJECTS) -o $@
+
+# RV64GC image: freestanding RV64 startup + shared app, qemu `virt` layout.
+firmware-riscv64: $(RV64_ELF)
+
+# Same test-finisher exit contract as RV32: qemu exits with the status
+# written by _start (exit 0 on pass).
+run-firmware-riscv64: firmware-riscv64
+	$(RISCV64_QEMU) -machine virt -bios none -kernel $(RV64_ELF) -nographic
+
+$(RV64_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_FLAGS) -c $< -o $@
+
+$(RV64_ELF): $(RV64_OBJECTS) linker/qemu_riscv64.ld
+	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_FLAGS) -T linker/qemu_riscv64.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(RV64_BUILD)/pqfw_firmware_rv64.map $(RV64_OBJECTS) -o $@
+
+# aarch64 user-mode: the same freestanding host-sim image, cross-compiled.
+firmware-aarch64: $(AARCH64_ELF)
+
+run-firmware-aarch64: firmware-aarch64
+	$(AARCH64_QEMU) -L $(AARCH64_SYSROOT) $(AARCH64_ELF)
+
+$(AARCH64_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(AARCH64_CXX) $(CPPFLAGS) $(FW_FLAGS) -c $< -o $@
+
+$(AARCH64_ELF): $(AARCH64_OBJECTS) linker/host_sim.ld
+	$(AARCH64_CXX) $(FW_FLAGS) -nostdlib -no-pie -static -T linker/host_sim.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(AARCH64_BUILD)/pqfw_firmware_aarch64.map $(AARCH64_OBJECTS) -o $@
+
+# s390x user-mode: big-endian execution of the same host-sim image.
+firmware-s390x: $(S390X_ELF)
+
+run-firmware-s390x: firmware-s390x
+	$(S390X_QEMU) -L $(S390X_SYSROOT) $(S390X_ELF)
+
+$(S390X_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(S390X_CXX) $(CPPFLAGS) $(FW_FLAGS) -c $< -o $@
+
+$(S390X_ELF): $(S390X_OBJECTS) linker/host_sim.ld
+	$(S390X_CXX) $(FW_FLAGS) -nostdlib -no-pie -static -T linker/host_sim.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(S390X_BUILD)/pqfw_firmware_s390x.map $(S390X_OBJECTS) -o $@
+
+# Cortex-M3 image for qemu `mps2-an385`; semihosting provides console + exit.
+firmware-arm-cortexm3: $(ARM_ELF)
+
+run-firmware-arm-cortexm3: firmware-arm-cortexm3
+	$(ARM_QEMU) -machine mps2-an385 -nographic -semihosting -kernel $(ARM_ELF)
+
+$(ARM_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(ARM_CXX) $(CPPFLAGS) $(ARM_FLAGS) -c $< -o $@
+
+$(ARM_ELF): $(ARM_OBJECTS) linker/qemu_arm_mps2.ld
+	$(ARM_CXX) $(ARM_FLAGS) -T linker/qemu_arm_mps2.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(ARM_BUILD)/pqfw_firmware_cortexm3.map $(ARM_OBJECTS) -o $@
 
 stack: $(SU_OBJECTS)
 	python3 scripts/check_stack_budget.py --su-dir $(SU_DIR) --budget 65536 \

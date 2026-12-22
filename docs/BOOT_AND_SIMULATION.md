@@ -88,6 +88,13 @@ make -f Makefile.pqfw run-firmware  # execute the ELF
 make -f Makefile.pqfw stack         # -fstack-usage against the 64 KiB budget
 make -f Makefile.pqfw check         # layers, ABI, no-heap, stack, MISRA baseline, run
 
+# Cross-architecture targets, one section each below:
+make -f Makefile.pqfw run-firmware-riscv32      # section 7
+make -f Makefile.pqfw run-firmware-riscv64      # section 8
+make -f Makefile.pqfw run-firmware-aarch64      # section 9
+make -f Makefile.pqfw run-firmware-s390x        # section 10
+make -f Makefile.pqfw run-firmware-arm-cortexm3 # section 11
+
 cmake -S cmake/pqfw -B build-pqfw-cmake -G Ninja
 cmake --build build-pqfw-cmake
 ctest --test-dir build-pqfw-cmake --output-on-failure
@@ -97,8 +104,8 @@ ctest --test-dir build-pqfw-cmake --output-on-failure
 NVM, IPC FIFOs, watchdog, reset and tamper. It models policy, not timing or
 silicon. The freestanding ELF is a real `-nostdlib` image with a trapped
 heap, a 64 KiB stack region, a CSP region and a canary guard page;
-`bsp/sim_host/startup.cpp` provides `_start` for x86_64/aarch64 and exits by
-syscall. It is not cycle-accurate.
+`bsp/sim_host/startup.cpp` provides `_start` for x86_64/aarch64/s390x and
+exits by syscall with the application pass code. It is not cycle-accurate.
 
 Not simulated: real timing, PUF/OTP physics, power loss, fault injection on
 silicon, HIL. Those remain hardware-blocked and are recorded in
@@ -225,3 +232,198 @@ Limitations: no interrupts, timer, MMU/PMP or PQ accelerator are exercised;
 the CSP and canary regions are reservations without hardware protection on
 qemu; the current image has empty `.data`/`.bss`, and startup handles both
 when they become non-empty.
+
+## 8. Result - RV64GC boot under qemu-system-riscv64 (M1)
+
+Status: implemented and run. Like section 7, qemu models a generic RISC-V
+`virt` machine, not the PQForge device: this proves a real bare-metal 64-bit
+RISC-V entry, linker script, startup and UART/test-exit path, nothing about
+timing, interrupts, power, tamper or the PQ accelerator.
+
+Files added:
+
+| File | Purpose |
+| --- | --- |
+| `bsp/qemu_riscv64/startup.cpp` | RV64 `_start`: installs `sp` from `_estack`, copies `.data` with `ld`/`sd`, clears `.bss`, calls `pqfw_boot_main`, writes the SiFive test finisher |
+| `bsp/qemu_riscv64/boot.cpp` | boot main: UART banner, shared application session, pass code |
+| `linker/qemu_riscv64.ld` | qemu `virt` RV64 layout: RAM at `0x8000_0000`, 8-byte-aligned sections, CSP/canary reservations, 64 KiB stack, heap trap |
+
+The 16550 UART driver (`bsp/qemu_riscv32/uart16550.*`) and the freestanding
+header shims (`bsp/qemu_riscv32/freestanding/`) are reused unchanged: the
+qemu `virt` UART is the same device and the shims are toolchain-generic.
+`Makefile.pqfw` gained `firmware-riscv64` and `run-firmware-riscv64`.
+
+The image is built with `riscv64-unknown-elf-g++ -march=rv64gc -mabi=lp64d
+-mcmodel=medany -msmall-data-limit=0 -ffreestanding -fno-exceptions
+-fno-rtti -nostdlib` and the same `-Werror` warning set as the host build.
+`-mcmodel=medany` is required on RV64: the image is linked at `0x8000_0000`,
+outside the signed 32-bit range that medlow absolute addressing
+sign-extends correctly.
+
+Memory layout (`linker/qemu_riscv64.ld`; qemu `virt`):
+
+| Region | Address | Size |
+| --- | --- | --- |
+| RAM (whole image) | `0x8000_0000` | 1 MiB claimed of qemu's 128 MiB |
+| `.text` (start of image, entry `_start`) | `0x8000_0000` | 2776 bytes in this build |
+| `.data`, `.bss`, `.csp_ram` | after `.text` | 0 bytes each in this build |
+| `.stack` | after `.bss` | 64 KiB (normative budget) |
+| `.canary` | above the stack | reservation, 0 bytes used |
+| UART0 16550 | `0x1000_0000` | 8 byte-wide registers |
+| SiFive test finisher | `0x0010_0000` | one 32-bit word |
+
+Commands (riscv64-unknown-elf-g++ 13.2.0, qemu-system-riscv64 8.2.2):
+
+```sh
+make -f Makefile.pqfw firmware-riscv64
+make -f Makefile.pqfw run-firmware-riscv64
+```
+
+`run-firmware-riscv64` expands to:
+
+```sh
+qemu-system-riscv64 -machine virt -bios none -kernel build-pqfw/rv64/pqfw_firmware_rv64.elf -nographic
+```
+
+UART output:
+
+```text
+PQFirmware M1: RV64GC on qemu-system-riscv64 virt
+uart0: 16550 @ 0x10000000, test finisher @ 0x00100000
+boot: PASS
+```
+
+qemu exit code: **0** (same test-finisher contract as section 7).
+
+Limitations: the same as section 7 - no interrupts, timer, MMU/PMP or PQ
+accelerator; CSP/canary are reservations, not enforced guards; qemu is not
+the device.
+
+## 9. Result - aarch64 Linux user-mode under qemu-aarch64
+
+Status: implemented and run. This is **not bare metal**: the firmware ELF is
+a static Linux process executed by qemu user-mode emulation of the aarch64
+instruction set. It exercises the same firmware session and the aarch64
+`_start` exit path; there is no boot ROM, no MMU setup, no UART and no
+device.
+
+`Makefile.pqfw` gained `firmware-aarch64` and `run-firmware-aarch64`. The
+target reuses the native host-sim sources, flags and `linker/host_sim.ld`;
+only the compiler changes to `aarch64-linux-gnu-g++`. ELF identity:
+`ELF 64-bit LSB executable, ARM aarch64, statically linked`, entry
+`0x10000000`.
+
+Commands (aarch64-linux-gnu-g++ 13.3.0, qemu-aarch64 8.2.2):
+
+```sh
+make -f Makefile.pqfw firmware-aarch64
+make -f Makefile.pqfw run-firmware-aarch64
+```
+
+`run-firmware-aarch64` expands to:
+
+```sh
+qemu-aarch64 -L /usr/aarch64-linux-gnu build-pqfw/aarch64/pqfw_firmware_aarch64.elf
+```
+
+Observed output: none - the host-sim application has no console. Exit code:
+**0**, which is the application pass code: `_start` exits through the Linux
+`svc 0` path (`exit`, syscall 93) with the return value of `pqfw_app_main`.
+A throwaway probe returning 5 was verified to exit 5 under qemu-aarch64, so
+a failing session fails the make target.
+
+Limitations: qemu user-mode is a Linux process, not a device or a bare-metal
+boot; no MMIO, interrupts or privilege levels are exercised beyond what the
+host-sim BSP models in software.
+
+## 10. Result - big-endian s390x Linux user-mode under qemu-s390x
+
+Status: implemented and run. Same shape as section 9, and this is the
+**big-endian execution evidence**: the ELF is `ELF 64-bit MSB executable,
+IBM S/390, statically linked` (entry `0x10000000`) and executes the whole
+firmware session on a big-endian guest. It is a Linux process under qemu
+user-mode, not bare metal.
+
+`Makefile.pqfw` gained `firmware-s390x` and `run-firmware-s390x`, built with
+`s390x-linux-gnu-g++` from the same sources, flags and `linker/host_sim.ld`.
+`bsp/sim_host/startup.cpp` gained the s390x exit path (`svc 0` with `r1 = 1`
+for `exit` and the pass code in `r2`).
+
+Commands (s390x-linux-gnu-g++ 13.3.0, qemu-s390x 8.2.2):
+
+```sh
+make -f Makefile.pqfw firmware-s390x
+make -f Makefile.pqfw run-firmware-s390x
+```
+
+`run-firmware-s390x` expands to:
+
+```sh
+qemu-s390x -L /usr/s390x-linux-gnu build-pqfw/s390x/pqfw_firmware_s390x.elf
+```
+
+Observed output: none (no console in the host-sim application). Exit code:
+**0**. A throwaway probe returning 5 was verified to exit 5 under qemu-s390x.
+
+Limitations: the same as section 9. Byte-order-dependent code paths run
+because the guest is big-endian; the simulated MMIO window is byte-oriented,
+so it does not by itself model big-endian register semantics.
+
+## 11. Result - Cortex-M3 under qemu-system-arm (MPS2 AN385)
+
+Status: implemented and run. qemu models an ARM MPS2 AN385 board with a
+Cortex-M3; it is not the PQForge device. This is a small bring-up image, not
+a product bootloader: no MPU, no interrupt priorities, no watchdog.
+
+Files added:
+
+| File | Purpose |
+| --- | --- |
+| `bsp/qemu_arm_mps2/startup.cpp` | 16-entry Cortex-M3 vector table, reset handler (`sp` from `_estack`, `.data` copy, `.bss` clear), default fault handler |
+| `bsp/qemu_arm_mps2/boot.cpp` | boot main: semihosting banner, shared application session, pass code |
+| `bsp/qemu_arm_mps2/semihosting.hpp` | minimal ARM semihosting calls (`SYS_WRITE0`, `SYS_EXIT`) behind `bkpt 0xAB` |
+| `linker/qemu_arm_mps2.ld` | `mps2-an385` layout: FLASH at `0x0000_0000`, RAM at `0x2000_0000`, `.vectors` first, CSP/canary reservations, 64 KiB stack, heap trap |
+
+`Makefile.pqfw` gained `firmware-arm-cortexm3` and `run-firmware-arm-cortexm3`.
+The image is built with `arm-none-eabi-g++ -mcpu=cortex-m3 -mthumb
+-mfloat-abi=soft -ffreestanding -fno-exceptions -fno-rtti -nostdlib` and the
+same `-Werror` warning set.
+
+Memory layout (`linker/qemu_arm_mps2.ld`):
+
+| Region | Address | Size |
+| --- | --- | --- |
+| FLASH (vectors, code, rodata) | `0x0000_0000` | 4 MiB mapped; 64-byte `.vectors` + 2212-byte `.text` used |
+| RAM (`.data`, `.bss`, `.csp_ram`) | `0x2000_0000` | 4 MiB mapped; 0 bytes each in this build |
+| `.stack` | `0x2000_0000` | 64 KiB (normative budget) |
+| `.canary` | `0x2001_0000` | reservation, 0 bytes used |
+
+Commands (arm-none-eabi-g++ 13.2.1, qemu-system-arm 8.2.2):
+
+```sh
+make -f Makefile.pqfw firmware-arm-cortexm3
+make -f Makefile.pqfw run-firmware-arm-cortexm3
+```
+
+`run-firmware-arm-cortexm3` expands to:
+
+```sh
+qemu-system-arm -machine mps2-an385 -nographic -semihosting -kernel build-pqfw/arm/pqfw_firmware_cortexm3.elf
+```
+
+Observed output:
+
+```text
+PQFirmware M1: Cortex-M3 on qemu-system-arm mps2-an385
+console: ARM semihosting, no UART
+boot: PASS
+```
+
+qemu exit code: **0**. A pass stops the target with the semihosting
+`ADP_Stopped_ApplicationExit` reason; any other reason makes qemu exit
+non-zero (the fail path was verified to exit 1 with a temporary probe).
+
+Limitations: ARM semihosting is a debugger channel, not a UART, and on real
+silicon it exists only with a debugger attached. No MPU, SysTick, interrupts
+or power management are exercised; the CSP/canary regions are reservations.
+
