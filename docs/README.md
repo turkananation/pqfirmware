@@ -8,6 +8,8 @@ CC, or EUCC compliance result.
 
 | Document | What it answers |
 | --- | --- |
+| [SETUP.md](SETUP.md) | Host tools, build commands for both trees, cross toolchains, PQCore sibling, sanity checks |
+| [PLATFORMS.md](PLATFORMS.md) | Every boot target and emulator, what each proves, and what QEMU does not model |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Layer dependency matrix, interface style, BSP seams, build entry points |
 | [ROADMAP.md](ROADMAP.md) | Owner-locked decisions and phase gates |
 | [FIRMWARE_REQUIREMENTS.md](FIRMWARE_REQUIREMENTS.md) | Functional requirements, key hierarchy, memory budget, LMS/XMSS state storage |

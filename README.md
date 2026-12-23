@@ -5,10 +5,11 @@ boot, FIPS lifecycle, protocol, fault, and HAL layers that sit between a host
 or ATE and the PQCore cryptographic module.
 
 > **Status: host simulation only.** No hardware has been tested, no firmware
-> product exists, and this repository is not a MISRA compliance claim. It is
-> the M1/M4 scaffold for the `pqfirmware` design space described in
-> `../pqcore/docs/planning/INTEGRATION_ROADMAP.md`; the locked plan and phase
-> gates are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> product exists, and this repository makes no MISRA compliance claim. The
+> firmware is the device side of the PQCore/PQForge stack; the cryptographic
+> boundary is PQCore's `pqcore-module`. The plan and phase gates are in
+> [`docs/ROADMAP.md`](docs/ROADMAP.md), and the repository family is at
+> [github.com/turkananation](https://github.com/turkananation).
 
 > **Claim boundary:** no FIPS 140-3, Common Criteria, or EUCC claim of any
 > kind. The cryptographic boundary is `pqcore-module` in the sibling PQCore
@@ -23,9 +24,10 @@ This repository currently contains two related but separately built trees:
 | Host simulation skeleton | `include/pqfirmware/`, `src/*.cpp`, `tests/*.cpp` | The original HAL/accelerator/ring/command-router simulation and its unit tests |
 | Layered firmware foundation | `include/pqfw/`, `src/{core,hal,abi,crypto,fips,protocol,boot,fault,app}/`, `bsp/`, `linker/`, `tests/unit/` | The layered core with boot chain, FIPS FSM, crypto service, fault handling, and multiple boot targets |
 
-They share a repository but not a build. The root `Makefile` builds the first
-tree; [`Makefile.pqfw`](Makefile.pqfw) builds the second. The host-sim tree is
-kept untouched while the layered tree is developed.
+They share a repository but not a build: the root `Makefile` builds the
+first tree, [`Makefile.pqfw`](Makefile.pqfw) builds the second. The original
+tree remains for compatibility; new firmware work happens in the layered
+tree.
 
 ## What the host simulation provides
 
@@ -95,6 +97,10 @@ Cortex-M3 (`firmware-*` / `run-firmware-*`), plus `test-pqcore` to link the
 suite against the real PQCore C ABI. Recorded results for each target are in
 [`docs/BOOT_AND_SIMULATION.md`](docs/BOOT_AND_SIMULATION.md).
 
+Full environment setup, cross toolchains and prerequisites are in
+[`docs/SETUP.md`](docs/SETUP.md); the target matrix, what each platform proves
+and what QEMU does not model are in [`docs/PLATFORMS.md`](docs/PLATFORMS.md).
+
 The compiler flags are MISRA-oriented (`-fno-exceptions -fno-rtti`, conversion
 warnings as errors) but flags are not a compliance claim.
 
@@ -135,13 +141,11 @@ pqfirmware/
   `scripts/sync-pqforge-hal-regs.sh` and commit the drift-check result when the
   sibling repository settles.
 
-## Recorded assumptions
+## Register-contract notes
 
-- The `pqforge_hal` working tree was mid-edit when the generated header was
-  vendored (uncommitted schema, generator, and header). The copy is aligned to
-  the header that existed at copy time, not to a released commit. Re-run
-  `scripts/sync-pqforge-hal-regs.sh --check` when the sibling repository
-  settles.
+- The vendored `pqforge_hal` header records its source tag and SHA-256 hashes
+  in `include/pqfirmware/vendor/PROVENANCE`; regenerate it with
+  `scripts/sync-pqforge-hal-regs.sh` after the HAL changes.
 - Schema version 1 defines no tamper, watchdog, fault-injection, or ring
   head/tail doorbell registers. Those are modelled as simulator control APIs
   (`SimulatedHal::inject_fault`, `CommandRouter::arm_watchdog`) and ring-local
@@ -170,5 +174,4 @@ pqfirmware/
 
 ## License
 
-Apache-2.0 per roadmap decision 11. No `LICENSE` file is checked in yet, so
-treat the license text as pending until it is.
+Apache-2.0. The full text is in [`LICENSE`](LICENSE).
