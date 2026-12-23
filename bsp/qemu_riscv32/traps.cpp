@@ -11,6 +11,7 @@
 
 #include "common/reg_accessor.hpp"
 #include "pqfw/core/types.hpp"
+#include "qemu_riscv32/pmp.hpp"
 
 // App-layer trap policy (classification, fault response). The BSP keeps only
 // the architecture-specific vector, CSRs and timer; the layer matrix forbids
@@ -178,6 +179,36 @@ u64 time_ticks() noexcept { return read_mtime(); }
 
 bool run_trap_self_test(Uart16550& uart) noexcept {
   write_mtvec(reinterpret_cast<uptr>(&pqfw_trap_entry));
+
+  // PMP must be programmed before the guard probe below. qemu honors the
+  // entries; this is not a silicon claim.
+  const pqfw::Result<void> pmp = configure_pmp();
+  uart.write(pmp.is_ok() ? "pmp: PASS (rodata RO, csp RW/NX, guard no-access)\n"
+                        : "pmp: FAIL\n");
+  if (pmp.is_err()) {
+    uart.write("pmp faults routed during configure=");
+    uart.write_hex(g_faults_routed);
+    uart.write("\n");
+    for (pqfw::u32 index = 0U; index < pqfw::bsp::kPmpEntries; ++index) {
+      const pqfw::Result<pqfw::bsp::PmpEntry> actual =
+          pqfw::bsp::read_pmp_entry(index);
+      const pqfw::Result<pqfw::bsp::PmpEntry> expected =
+          pqfw::bsp::planned_pmp_entry(index);
+      uart.write("pmp[");
+      uart.write_hex(index);
+      uart.write("] got=");
+      uart.write_hex(actual.is_ok() ? actual.value().address_top : 0U);
+      uart.write("/");
+      uart.write_hex(actual.is_ok() ? actual.value().config : 0U);
+      uart.write(" want=");
+      uart.write_hex(expected.is_ok() ? expected.value().address_top : 0U);
+      uart.write("/");
+      uart.write_hex(expected.is_ok() ? expected.value().config : 0U);
+      uart.write("\n");
+    }
+    return false;
+  }
+
   arm_timer(kTimerIntervalTicks);
   enable_timer_interrupts();
 
@@ -198,6 +229,22 @@ bool run_trap_self_test(Uart16550& uart) noexcept {
 
   // Fault routing: an illegal instruction goes through FaultHandler.
   __asm__ volatile(".word 0x00000000");
+
+  // PMP guard probe: a load from the no-access canary page must trap. The
+  // load is forced to its 4-byte encoding so mepc + 4 resumes correctly.
+  {
+    const volatile pqfw::u32* guard = pqfw::bsp::pmp_guard_page();
+    pqfw::u32 stolen = 0U;
+    __asm__ volatile(
+        ".option push\n"
+        ".option norvc\n"
+        "lw %0, 0(%1)\n"
+        ".option pop\n"
+        : "=r"(stolen)
+        : "r"(guard)
+        : "memory");
+    (void)stolen;
+  }
 
   disable_timer_interrupts();
   disarm_timer();
@@ -223,7 +270,7 @@ bool run_trap_self_test(Uart16550& uart) noexcept {
                   stats.watchdog_kicks == 1U &&
                   stats.watchdog_early_refused == 1U &&
                   stats.watchdog_expiries == 1U && stats.service_calls == 1U &&
-                  stats.faults_routed == 1U;
+                  stats.faults_routed == 2U;
   uart.write(ok ? "traps: PASS\n" : "traps: FAIL\n");
   return ok;
 }

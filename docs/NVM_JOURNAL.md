@@ -66,11 +66,12 @@ Constants:
 | `kNoReservation` | `0xFFFFFFFF` |
 | `kFloorBlockSize` | 1024 |
 
-Note on the field packing: the code defines a 32-bit flags field at offset 6
-and a 32-bit generation at offset 8, so the two overlap in bytes 8-9. Only flag
-bits 0 and 1 are ever examined, and they live in byte 6, so the state check is
-unaffected; but the record is not a cleanly packed format and should not be
-copied into another implementation as if it were.
+Note on the field packing: flags is an explicit 16-bit field at offset 6 and
+generation a 32-bit field at offset 8, so no field overlaps another. Earlier
+revisions wrote flags as a 32-bit word at offset 6, which transiently
+overwrote bytes 8-9 before generation was written; the record was repacked
+with `write_le16_field` and the offsets are asserted disjoint at compile time
+(`nvm_journal.hpp`). Version stays 1 because nothing has been released.
 
 ### MAC and CRC coverage
 

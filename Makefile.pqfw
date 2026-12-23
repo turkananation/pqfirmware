@@ -20,7 +20,9 @@ COMMON_FLAGS := $(LANGUAGE) $(WARNINGS) $(CXXFLAGS)
 
 BUILD := build-pqfw
 LIB_SOURCES := $(shell find src/core src/crypto src/fips src/protocol src/boot src/fault -name '*.cpp' 2>/dev/null) \
-	src/app/attestation_service.cpp src/app/command_session.cpp
+	src/hal/accelerator.cpp \
+	src/app/attestation_service.cpp src/app/command_session.cpp \
+	src/app/security_monitor.cpp
 BSP_SOURCES := $(shell find bsp/sim_host -maxdepth 1 -name 'sim_*.cpp' 2>/dev/null)
 TEST_SOURCES := $(shell find tests/unit tests/fault_inject -name '*.cpp' 2>/dev/null)
 HEADERS := $(shell find include/pqfw bsp -name '*.hpp' 2>/dev/null)
@@ -36,6 +38,27 @@ PQCORE_LIB := $(PQCORE_ROOT)/target/release/libpqcore_ffi.a
 PQCORE_FLAGS := -DPQFW_HAVE_PQCORE -I$(PQCORE_ROOT)/include
 PQCORE_LINK := $(PQCORE_LIB) -lpthread -ldl -lm
 PQCORE_TEST_BINARY := $(BUILD)/pqfw_tests_pqcore
+
+# Firmware <-> RTL co-simulation: the host test suite linked against PQCore's
+# Verilated CSR model. The model is built by PQCore's own Makefile (never
+# edited here) and linked in-process; the adapter then drives the real RTL.
+PQCORE_VERILATOR_DIR ?= $(PQCORE_ROOT)/hw/sim/verilator
+PQCORE_VERILATOR_OBJ := $(PQCORE_VERILATOR_DIR)/obj_dir
+VERILATOR_INCLUDE ?= /usr/share/verilator/include
+VERILATOR_TEST_BINARY := $(BUILD)/pqfw_tests_verilator
+VERILATOR_FLAGS := -DPQFW_HAVE_VERILATOR_CSR \
+	-isystem $(PQCORE_VERILATOR_OBJ) -isystem $(VERILATOR_INCLUDE)
+VERILATOR_LINK := $(PQCORE_VERILATOR_OBJ)/Vpqforge_csr__ALL.a \
+	$(PQCORE_VERILATOR_OBJ)/verilated.o \
+	$(PQCORE_VERILATOR_OBJ)/verilated_threads.o -pthread -latomic
+
+# PQCore software accelerator bridge. The Rust traits have no C ABI, so a thin
+# staticlib in rust/pqcore_accel_bridge instantiates PQCore's software
+# accelerators; cargo shares PQCore's target directory to reuse its deps.
+PQCORE_ACCEL_DIR := rust/pqcore_accel_bridge
+PQCORE_ACCEL_LIB := $(PQCORE_ROOT)/target/release/libpqcore_accel_bridge.a
+PQCORE_ACCEL_FLAGS := -DPQFW_HAVE_PQCORE_ACCEL
+ACCEL_TEST_BINARY := $(BUILD)/pqfw_tests_accel
 
 FW_ELF := $(BUILD)/pqfw_firmware_sim.elf
 FW_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
@@ -78,6 +101,7 @@ RV32_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 	bsp/qemu_riscv32/lms_test_signer.cpp \
 	bsp/qemu_riscv32/startup.cpp bsp/qemu_riscv32/boot.cpp \
 	bsp/qemu_riscv32/pqcore_rv32_engine.cpp bsp/qemu_riscv32/traps.cpp \
+	bsp/qemu_riscv32/pmp.cpp \
 	bsp/qemu_riscv32/uart16550.cpp bsp/sim_host/freestanding_support.cpp
 RV32_OBJECTS := $(patsubst %.cpp,$(RV32_BUILD)/%.o,$(RV32_SOURCES))
 RV32_FLAGS := $(COMMON_FLAGS) $(RISCV_ARCH) -ffreestanding -fno-stack-protector \
@@ -152,9 +176,9 @@ ARM_FLAGS := $(COMMON_FLAGS) $(ARM_ARCH) -ffreestanding -fno-stack-protector \
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
 SU_DIR := $(BUILD)/su
 
-.PHONY: all test test-pqcore test-sanitize firmware run-firmware stack check \
+.PHONY: all test test-pqcore test-verilator-cosim test-accel test-sanitize firmware run-firmware stack check \
 	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
-	pqcore-engine firmware-riscv32 run-firmware-riscv32 \
+	pqcore-engine pqcore-verilator-model pqcore-accel-bridge firmware-riscv32 run-firmware-riscv32 \
 	run-firmware-riscv32-transport \
 	firmware-riscv64 run-firmware-riscv64 \
 	firmware-aarch64 run-firmware-aarch64 \
@@ -185,6 +209,32 @@ $(PQCORE_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) 
 
 test-pqcore: $(PQCORE_TEST_BINARY)
 	./$(PQCORE_TEST_BINARY)
+
+# Builds the PQCore Verilated CSR model with PQCore's own Makefile, then runs
+# the whole host suite with the model linked in. The model's own 112-check
+# testbench runs as part of `run`, so a broken model fails before the link.
+pqcore-verilator-model:
+	$(MAKE) -C $(PQCORE_VERILATOR_DIR) run
+
+$(VERILATOR_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-verilator-model
+	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(VERILATOR_FLAGS) \
+		$(filter-out -fno-rtti,$(COMMON_FLAGS)) \
+		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(VERILATOR_LINK) -o $@
+
+test-verilator-cosim: $(VERILATOR_TEST_BINARY)
+	./$(VERILATOR_TEST_BINARY)
+
+pqcore-accel-bridge:
+	cd $(PQCORE_ACCEL_DIR) && CARGO_TARGET_DIR=$(PQCORE_ROOT)/target \
+		cargo build --release --locked --offline
+
+$(ACCEL_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-accel-bridge
+	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(PQCORE_ACCEL_FLAGS) $(COMMON_FLAGS) \
+		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(PQCORE_ACCEL_LIB) \
+		-lpthread -ldl -lm -o $@
+
+test-accel: $(ACCEL_TEST_BINARY)
+	./$(ACCEL_TEST_BINARY)
 
 test-sanitize: | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(COMMON_FLAGS) $(SANITIZE_FLAGS) $(LIB_SOURCES) \

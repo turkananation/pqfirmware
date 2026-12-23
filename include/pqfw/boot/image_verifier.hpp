@@ -26,9 +26,9 @@ class IHashProvider {
   IHashProvider& operator=(IHashProvider&&) = delete;
 
   // Writes exactly kHashBytes to `digest_out`. The algorithm is the image
-  // format's 32-byte hash; the pqcore-backed implementation uses SHA-256
-  // because pqcore ABI 1 exposes no SHA3-256 entry point (recorded in
-  // docs/ARCHITECTURE.md). The interface stays algorithm-agnostic.
+  // format's 32-byte hash: SHA3-256, provided by pqcore_module_sha3_256
+  // (see boot::PqcoreHashProvider and docs/ARCHITECTURE.md). The interface
+  // stays algorithm-agnostic so a test can inject a stand-in.
   [[nodiscard]] virtual Result<void> hash32(ConstByteSpan data,
                                            ByteSpan digest_out) noexcept = 0;
 

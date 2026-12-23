@@ -106,6 +106,30 @@ class NvmJournal {
   // OTP block granularity: a rollback can reuse at most this many leaves.
   static constexpr u32 kFloorBlockSize = 1024U;
 
+  // Record layout, version 1, little-endian fields. Flags is a 16-bit field;
+  // the generation starts at the next word boundary, so no field overlaps.
+  //   0    4  magic
+  //   4    2  version
+  //   6    2  flags (bit 0 committed, bit 1 reserved, exactly one set)
+  //   8    4  generation
+  //   12   4  index
+  //   16   4  reserved (the leaf below index, or kNoReservation)
+  //   20   4  auth path length
+  //   24 320  auth path
+  //   344 32  MAC
+  //   376  4  CRC-32C over bytes [0, 376)
+  //   380  4  reserved (zero)
+  static constexpr usize kMagicOffset = 0U;
+  static constexpr usize kVersionOffset = 4U;
+  static constexpr usize kFlagsOffset = 6U;
+  static constexpr usize kGenerationOffset = 8U;
+  static constexpr usize kIndexOffset = 12U;
+  static constexpr usize kReservedOffset = 16U;
+  static constexpr usize kAuthLengthOffset = 20U;
+  static constexpr usize kAuthOffset = 24U;
+  static constexpr usize kMacOffset = kAuthOffset + kAuthPathBytes;
+  static constexpr usize kCrcOffset = kMacOffset + kMacBytes;
+
   NvmJournal(hal::INvm& nvm, hal::IOtp& otp, KeySlotTable& keys,
              IJournalMac& mac, u32 base_offset, u32 mac_key_handle,
              u32 otp_word_base) noexcept;
@@ -183,6 +207,31 @@ class NvmJournal {
   std::array<u8, kAuthPathBytes> auth_path_;
   bool initialized_;
 };
+
+// The record layout is a contract, not a comment: every field is disjoint.
+static_assert(NvmJournal::kFlagsOffset + sizeof(u16) <=
+                  NvmJournal::kGenerationOffset,
+              "16-bit flags must not overlap generation");
+static_assert(NvmJournal::kGenerationOffset + sizeof(u32) <=
+                  NvmJournal::kIndexOffset,
+              "generation must not overlap index");
+static_assert(NvmJournal::kIndexOffset + sizeof(u32) <=
+                  NvmJournal::kReservedOffset,
+              "index must not overlap reserved");
+static_assert(NvmJournal::kReservedOffset + sizeof(u32) <=
+                  NvmJournal::kAuthLengthOffset,
+              "reserved must not overlap auth length");
+static_assert(NvmJournal::kAuthOffset + NvmJournal::kAuthPathBytes <=
+                  NvmJournal::kMacOffset,
+              "auth path must not overlap MAC");
+static_assert(NvmJournal::kMacOffset + NvmJournal::kMacBytes <=
+                  NvmJournal::kCrcOffset,
+              "MAC must not overlap CRC");
+static_assert(NvmJournal::kCrcOffset + sizeof(u32) <=
+                  NvmJournal::kRecordBytes,
+              "CRC must fit the record");
+static_assert(NvmJournal::kHeaderBytes == NvmJournal::kAuthOffset,
+              "header ends at the auth path");
 
 }  // namespace crypto
 }  // namespace pqfw

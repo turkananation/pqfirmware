@@ -54,14 +54,23 @@ usize build_frame(FrameKind kind, u32 sequence, ConstByteSpan payload,
   return encoded.is_ok() ? encoded.value() : 0U;
 }
 
-usize request_frame(u16 command, ConstByteSpan body, ByteSpan out) {
+// Requests use a monotonically increasing sequence so the session's replay
+// window accepts them; replay-specific tests pick sequences explicitly.
+u32 g_request_sequence = 1U;
+
+usize request_frame_with_sequence(u16 command, u32 sequence, ConstByteSpan body,
+                                  ByteSpan out) {
   std::array<u8, pqfw::kMaxPayloadBytes> payload{};
   pqfw::write_be16(payload.data(), command);
   for (usize index = 0U; index < body.size(); ++index) {
     payload[2U + index] = body[index];
   }
-  return build_frame(FrameKind::kRequest, 42U,
+  return build_frame(FrameKind::kRequest, sequence,
                      ConstByteSpan(payload.data(), 2U + body.size()), out);
+}
+
+usize request_frame(u16 command, ConstByteSpan body, ByteSpan out) {
+  return request_frame_with_sequence(command, g_request_sequence++, body, out);
 }
 
 void feed(FrameStreamDecoder& decoder, const u8* data, usize length) {
@@ -331,9 +340,70 @@ void test_command_session_dispatch() {
   }
 
   // A second quote in one boot is refused (stateful-signer reuse policy).
-  feed(session.decoder(), frame.data(), quote_length);
+  // A fresh sequence keeps this a quote-policy rejection, not a replay one.
+  const usize second_quote = request_frame(
+      pqfw::app::kCommandAttestQuote, ConstByteSpan(nonce.data(), nonce.size()),
+      ByteSpan(frame.data(), frame.size()));
+  feed(session.decoder(), frame.data(), second_quote);
   PQFW_CHECK(session.responses() == 3U);
   PQFW_CHECK(sign_calls == 1U);
+  PQFW_CHECK(session.replayed() == 0U);
+}
+
+void test_command_session_replay() {
+  WriterCapture writer;
+  pqfw::app::CommandSession session;
+  session.configure(&capture_writer, &writer);
+  pqfw::abi::PqcoreEngineApi engine{};
+  engine.module_sha3_256 = &fake_sha3;
+  const pqfw::app::SessionConfig config{
+      &engine, 0U, nullptr, ConstByteSpan(), 0U};
+  PQFW_CHECK(session.initialize(config).is_ok());
+
+  std::array<u8, pqfw::kMaxFrameBytes> frame{};
+  const std::array<u8, 2> body{0x11U, 0x22U};
+  const usize length = request_frame_with_sequence(
+      pqfw::app::kCommandEcho, 100U, ConstByteSpan(body.data(), body.size()),
+      ByteSpan(frame.data(), frame.size()));
+  PQFW_CHECK(length != 0U);
+  feed(session.decoder(), frame.data(), length);
+  PQFW_CHECK(session.responses() == 1U);
+
+  // The exact same frame again is a replay: no response, no dispatch.
+  feed(session.decoder(), frame.data(), length);
+  PQFW_CHECK(session.responses() == 1U);
+  PQFW_CHECK(session.replayed() == 1U);
+  PQFW_CHECK(session.decoder().handler_failures() == 1U);
+
+  // A sequence inside the window is accepted even with a gap (the
+  // ReplayWindow policy tracks seen sequences, it does not require +1).
+  const usize older = request_frame_with_sequence(
+      pqfw::app::kCommandEcho, 99U, ConstByteSpan(body.data(), body.size()),
+      ByteSpan(frame.data(), frame.size()));
+  feed(session.decoder(), frame.data(), older);
+  PQFW_CHECK(session.responses() == 2U);
+
+  // Outside the 64-bit window: refused as too old.
+  const usize too_old = request_frame_with_sequence(
+      pqfw::app::kCommandEcho, 1U, ConstByteSpan(body.data(), body.size()),
+      ByteSpan(frame.data(), frame.size()));
+  feed(session.decoder(), frame.data(), too_old);
+  PQFW_CHECK(session.responses() == 2U);
+  PQFW_CHECK(session.replayed() == 2U);
+
+  // Sequence zero is structurally invalid for the replay policy.
+  const usize zero = request_frame_with_sequence(
+      pqfw::app::kCommandEcho, 0U, ConstByteSpan(body.data(), body.size()),
+      ByteSpan(frame.data(), frame.size()));
+  feed(session.decoder(), frame.data(), zero);
+  PQFW_CHECK(session.responses() == 2U);
+  PQFW_CHECK(session.replayed() == 3U);
+
+  // A new transport epoch restarts the sequence space.
+  session.set_replay_epoch(1U);
+  feed(session.decoder(), frame.data(), zero);
+  PQFW_CHECK(session.responses() == 3U);
+  PQFW_CHECK(session.replayed() == 3U);
 }
 
 void test_command_session_fail_closed() {

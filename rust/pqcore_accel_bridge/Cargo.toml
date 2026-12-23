@@ -1,0 +1,30 @@
+# Host-side bridge from the pqfirmware HAL to PQCore's software accelerators.
+#
+# PQCore's accelerator traits (KeccakAccelerator, KernelAccelerator, ...) are
+# Rust traits with no C ABI. This crate is a thin staticlib that instantiates
+# PQCore's bit-identical software accelerators and exposes them as plain C
+# entry points for the C++ HAL. It consumes ../pqcore by path and does not
+# modify it.
+
+[package]
+name = "pqcore-accel-bridge"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "pqcore_accel_bridge"
+crate-type = ["staticlib"]
+
+[dependencies]
+pqcore-hash = { path = "../../../pqcore/crates/core/pqcore-hash" }
+pqcore-hw-backend = { path = "../../../pqcore/crates/platform/pqcore-hw-backend" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+
+# Standalone workspace: this crate is not a member of the pqcore workspace.
+[workspace]

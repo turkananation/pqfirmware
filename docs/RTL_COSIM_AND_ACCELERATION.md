@@ -96,3 +96,187 @@ qemu/Verilator boundary is involved.
   fail with a typed error until the datapath exists.
 - The 64 KiB stack budget and the no-heap rule stay normative.
 - Every item is documented with the exact command and observed output.
+
+## 7. Results (items 9-12)
+
+Status: host simulation and qemu only. These results are the honest record of
+what the existing RTL and C ABI allow; nothing below is a silicon, timing,
+power or side-channel claim.
+
+### Item 9 result - firmware to RTL co-simulation: complete (CSR window, in-process)
+
+Files:
+
+- `bsp/sim_host/sim_verilator_mmio.hpp`, `bsp/sim_host/sim_verilator_mmio.cpp`
+  - `bsp::VerilatorCsrMmio`, a `hal::IMmio` over PQCore's Verilated
+    `pqforge_csr` model, compiled only into the co-simulation target.
+- `tests/unit/test_verilator_cosim.cpp` - fail-closed checks in every build;
+  live checks when the model is linked.
+- `Makefile.pqfw` - `pqcore-verilator-model` and `test-verilator-cosim`.
+
+Transport decision: in-process linking. PQCore's own Makefile was run (not
+edited) to build `hw/sim/verilator/obj_dir`, and the firmware test binary links
+`Vpqforge_csr__ALL.a` plus the generated `verilated.o`/`verilated_threads.o`.
+The PQCore testbench runs first and validates the model (`PASS: 112 MMIO
+checks`). The C++ test binary is built with RTTI enabled because Verilator
+5.020 headers use `dynamic_cast`; the `-fno-rtti` firmware policy is unchanged
+for every firmware target.
+
+Command and observed output:
+
+```sh
+make -f Makefile.pqfw test-verilator-cosim
+# ./build-pqfw/pqfw_tests_verilator
+# pqfw layered host tests: 4441 checks, 0 failures
+# RESULT: PASS
+```
+
+The live test reads `CSR.VERSION` = `0x50460001` (hardware id `0x5046`, ABI 1),
+writes and reads back `CSR.COMMAND`, sets a tamper source and clears
+`CSR.TAMPER_STATUS` write-one-to-clear, strobes the zeroize magic (observed one
+cycle, state cleared) and drives the H2D head/tail doorbells, including through
+`hal::MmioDoorbell`. Without the model the same adapter refuses every access
+with `kUnsupported`.
+
+Honest limit: only the 4 KiB CSR window is modeled; mailbox, shared I/O, key
+vault and OTP are rejected as out of range rather than answered. The RTL is a
+register stub with no datapath, and Verilator is not the device.
+
+### Item 10 result - rings, DMA and acceleration: partial (rings and Keccak binding real, no datapath)
+
+Files:
+
+- `include/pqfw/hal/accelerator.hpp`, `src/hal/accelerator.cpp` - descriptor
+  and completion ABI codecs and validation, `IDoorbell`/`MmioDoorbell`, SPSC
+  H2D/D2H rings with head/tail doorbells and a CRC-32C side-band,
+  `IrqDelivery`, bounded shared-I/O copies, and the accelerator contracts.
+- `include/pqfw/hal/...` bindings: `PqcoreSoftwareKernel`
+  (`IKernelAccelerator` -> PQCore `SoftwareKeccakAccelerator`),
+  `CsrStubKernel`, `SoftwareAccelerator`, `CsrStubAccelerator`.
+- `rust/pqcore_accel_bridge/` - a no_std staticlib that instantiates PQCore's
+  `SoftwareKeccakAccelerator` (the `KeccakAccelerator` trait) and exposes a
+  checked C ABI; it consumes `../pqcore` by path and does not modify it.
+- `tests/unit/test_accelerator.cpp`.
+- `Makefile.pqfw` - `pqcore-accel-bridge` and `test-accel`.
+
+Commands and observed output:
+
+```sh
+make -f Makefile.pqfw test
+# pqfw layered host tests: 4408 checks, 0 failures
+
+make -f Makefile.pqfw test-accel
+# pqfw layered host tests: 4410 checks, 0 failures
+```
+
+The `test-accel` binary links the PQCore bridge: the Keccak-f[1600] result of
+`PqcoreSoftwareKernel` matches an independent test-local reference, and an
+unsupported shape or a null pointer is refused. Without the bridge the same
+kernel fails closed (`kUnsupported`) and leaves the state untouched. The CSR
+stub is driven over `SimMmio`: it consumes a descriptor from the H2D ring,
+posts a failure completion on the D2H ring, returns a typed
+`Error::kUnsupported` (never a successful fake completion), and its zeroize
+request reaches the CSR magic strobe.
+
+Honest limit: PQCore's accelerator traits are Rust traits with no C ABI, so
+only the Keccak permutation is bridged; the SHA3/SHAKE sponge and the NTT
+kernels are not bound and return `kUnsupported`. The rings are SPSC with the
+slot CRC in firmware RAM, not hardware ring-RAM ECC; interrupt delivery is a
+polled service routine, not wired to a trap; the "DMA" is a bounded copy
+through the MMIO window with device lengths validated, not a DMA engine with
+address translation. The CSR stub has no datapath, so no PQForge HAL operation
+is executed by RTL.
+
+### Item 11 result - PMP/MPU and tamper: complete (RV32 PMP, host-tested tamper wiring)
+
+Files:
+
+- `bsp/qemu_riscv32/pmp.hpp`, `bsp/qemu_riscv32/pmp.cpp` - six locked TOR
+  entries: RWX below rodata (ROM/UART/CLINT/finisher), read-only constants,
+  RW data/bss, RW no-execute CSP, RW stack, no-access guard page.
+- `linker/qemu_riscv32.ld` - separate `.rodata` with `_srodata`/`_erodata`, a
+  full 16 KiB CSP reservation and a 4 KiB guard window.
+- `bsp/qemu_riscv32/traps.cpp` - programs PMP before the trap self-test and
+  probes the guard page with a forced 4-byte load; the resulting load access
+  fault is routed through `FaultHandler`.
+- `include/pqfw/app/security_monitor.hpp`, `src/app/security_monitor.cpp` -
+  `ZeroizeFaultResponder` (ZeroizeController + KeySlotTable + IReset) and
+  `TamperMonitor` (BSP tamper source -> CFI-guarded FaultHandler).
+- `tests/unit/test_security_monitor.cpp`.
+
+Command and observed output:
+
+```sh
+make -f Makefile.pqfw run-firmware-riscv32
+# pmp: PASS (rodata RO, csp RW/NX, guard no-access)
+# traps: ticks=0x00000009 ... faults=0x00000002
+# traps: PASS
+# boot: PASS
+# stack high-water: 0x0000b5b4 of 65536 bytes
+```
+
+The high-water includes the ML-DSA-65 verify re-bound in item 1 of
+`POST_BOOT_IMPLEMENTATION.md` (46,516 bytes of the 64 KiB budget).
+
+```sh
+make -f Makefile.pqfw test
+# pqfw layered host tests: 4408 checks, 0 failures
+```
+
+The host test injects a tamper source, routes it through the fault handler and
+verifies that the RAM MAC key is zeroed, the key slot is retired (the journal
+then refuses to operate after a simulated reboot), and a zeroize reset is
+requested. A corrupted CFI chain escalates to a CFI fault and still zeroizes;
+a failed zeroize walk is not claimed as a zeroize reset and retires no slot.
+
+Honest limit: PMP is exercised on qemu RV32 only (the host simulation has no
+MPU and `MpuPolicy::apply()` reports `kUnsupported`). Entries are locked at
+boot and cannot be reprogrammed until reset. The guard page is above the stack
+in the current memory map, so it catches upward overruns, not a downward stack
+underflow into CSP. qemu's PMP is a model, not silicon, and the tamper monitor
+is host-tested (qemu has no tamper device).
+
+### Item 12 result - power loss and fault injection: complete (deterministic harness)
+
+Files:
+
+- `include/pqfw/boot/journal_handoff.hpp`, `src/boot/journal_handoff.cpp` -
+  reserve -> redundant comparator -> sign -> commit with CFI chaining,
+  deterministic crash points and fault-injection hooks.
+- `include/pqfw/fault/fi_guards.hpp` - intermediate handoff CFI constants so a
+  corrupted chain is rejected before the signer runs.
+- `tests/unit/test_boot_handoff.cpp` - crash points, index/reserved bit flips,
+  comparison-result flip, CFI corruption and the OTP-floor power-loss matrix.
+
+Command and observed output:
+
+```sh
+make -f Makefile.pqfw test
+# pqfw layered host tests: 4408 checks, 0 failures
+# RESULT: PASS
+```
+
+Recorded injected points and observed actions:
+
+| Point | Observed action |
+| --- | --- |
+| Crash after reserve | Reboot burns the reservation; next signed leaf > issued |
+| Crash after compare | Same; nothing signed before the crash |
+| Crash after sign | Reboot burns the possibly-signed leaf; next leaf > signed |
+| Index bit flip (bit 5) | Redundant copy mismatch, fault latched, signer not called |
+| Reserved bit flip (bit 11) | Same |
+| Comparison-result flip | Inverted relation copy disagrees, fault latched, never signs |
+| CFI step corruption | Token mismatch before the signer, fault latched |
+| OTP burn failure (0..2 burns) | Floor monotonic after reboot; reservation never below floor |
+
+The journal's own NVM power-loss matrix (every write/sync point of
+reserve/commit, then a fresh journal on the same store) remains in
+`tests/unit/test_nvm_journal.cpp`: a torn slot is rejected by CRC/MAC and a
+possibly-signed leaf is never reissued.
+
+Honest limit: crash points are deterministic error returns and OTP/NVM
+decorator failures, not real power cuts; the fault hooks model bit flips of the
+primary/inverted copies, not laser or glitch faults; the journal MAC is the
+deterministic test MAC, not PQCore HMAC-SHA-256. The OTP is a memory model, not
+an eFuse array.
+

@@ -296,3 +296,30 @@ void test_ab_update_power_loss_matrix() {
              UpdateSlotState::kConfirmed);
   PQFW_CHECK(recovered.select_boot_slot().value() == UpdateSlot::kA);
 }
+
+void test_ab_update_corrupt_store_fails_closed() {
+  Fixture fixture;
+  {
+    AbUpdateManager manager = fixture.manager();
+    PQFW_CHECK(manager.initialize().is_ok());
+    PQFW_CHECK(stage(manager, UpdateSlot::kA, 1U, 0x22U).is_ok());
+  }
+  // Damage both metadata copies so neither CRC can verify and the store is
+  // not blank: the manager must fail closed and stay unusable.
+  // Byte 7 is the low byte of the big-endian version (currently 1); byte 4
+  // would be the high byte, already zero, and would corrupt nothing.
+  fixture.nvm.inject_torn_write(kBase + 7U, 0x00U);
+  fixture.nvm.inject_torn_write(kBase + AbUpdateManager::kRecordBytes + 7U,
+                               0x00U);
+  AbUpdateManager corrupt = fixture.manager();
+  PQFW_CHECK(corrupt.initialize().error() == Error::kIntegrityFailed);
+  PQFW_CHECK(!corrupt.initialized());
+  // Every operation refuses an uninitialized instance; a corrupt store is
+  // never adopted as an empty one.
+  PQFW_CHECK(corrupt.select_boot_slot().error() == Error::kNotInitialized);
+  const std::array<u8, pqfw::kHashBytes> digest = digest_of(0x33U);
+  PQFW_CHECK(corrupt
+                 .stage_update(UpdateSlot::kA, 1U,
+                               ConstByteSpan(digest.data(), digest.size()))
+                 .error() == Error::kInvalidArgument);
+}

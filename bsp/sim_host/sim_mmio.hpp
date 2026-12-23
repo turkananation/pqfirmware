@@ -80,6 +80,13 @@ class SimMmio final : public hal::IMmio {
   void raise_tamper(u32 sources) noexcept;
   [[nodiscard]] u32 tamper_status() const noexcept { return tamper_latched_; }
 
+  // Interrupt pending bits are hardware-set and software-cleared (W1C); this
+  // is the hardware side for tests.
+  void raise_irq(u32 bits) noexcept {
+    window_[csr_absolute(abi::hal_regs::kCsrIrq) /
+            static_cast<u32>(sizeof(u32))] |= bits;
+  }
+
   // Watchdog window. tick() advances the time base.
   void tick(u32 ticks) noexcept;
   [[nodiscard]] bool watchdog_expired() const noexcept { return watchdog_expired_; }

@@ -62,6 +62,10 @@ link-time dependency on PQCore.
   `pqcore_mldsa87_verify`, `pqcore_lms_verify` or `pqcore_hss_verify`.
   LMS/HSS have no context parameter, so the header prefix and payload are
   staged into a bounded buffer and verified as one message.
+- The RV32 engine table binds SHA3-256, ML-DSA-65, LMS and HSS. ML-DSA-65 was
+  re-bound after PQCore cut its RV32 verify stack to 46,228 bytes; the measured
+  whole-boot high-water is `0xB5B4` = 46,516 bytes of the 64 KiB budget. The
+  shim does not yet export ML-DSA-87.
 - The service indicator (0 approved / 1 non-approved) is recorded, not
   overridden.
 - The freestanding image passes a null engine table and fails closed; the
@@ -193,12 +197,20 @@ Memory layout (`linker/qemu_riscv32.ld`; qemu `virt`):
 | Region | Address | Size |
 | --- | --- | --- |
 | RAM (whole image) | `0x8000_0000` | 1 MiB claimed of qemu's 128 MiB |
-| `.text` (start of image, entry `_start`) | `0x8000_0000` | 2600 bytes in this build |
-| `.data`, `.bss`, `.csp_ram` | after `.text` | 0 bytes each in this build |
-| `.stack` | after `.bss` | 64 KiB (normative budget) |
-| `.canary` | above the stack | reservation, 0 bytes used |
+| `.text` (start of image, entry `_start`) | `0x8000_0000` | code in this build |
+| `.rodata` (`_srodata`..`_erodata`) | after `.text` | constants; PMP read-only |
+| `.data`, `.bss` | after `.rodata` | mutable state |
+| `.csp_ram` | after `.bss` | full 16 KiB reservation; PMP RW, no execute |
+| `.stack` | after `.csp_ram` | 64 KiB (normative budget) |
+| `.canary` | above the stack | 4 KiB guard window; PMP no access |
 | UART0 16550 | `0x1000_0000` | 8 byte-wide registers |
 | SiFive test finisher | `0x0010_0000` | one 32-bit word |
+
+PMP (`bsp/qemu_riscv32/pmp.cpp`) programs six locked TOR entries at boot:
+RWX below `.rodata` (ROM, UART and CLINT stay reachable in machine mode),
+read-only `.rodata`, RW data/`.bss`, RW no-execute CSP, RW stack, and a
+no-access guard page. The trap self-test probes the guard with a 4-byte load
+and routes the resulting access fault through `FaultHandler`.
 
 Commands (riscv64-unknown-elf-g++ 13.2.0, qemu-system-riscv32 8.2.2):
 

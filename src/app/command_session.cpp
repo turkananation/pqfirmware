@@ -18,6 +18,28 @@ void CommandSession::feed_bytes(const u8* data, u32 length) noexcept {
 Result<void> CommandSession::on_frame(void* context,
                                        ConstByteSpan frame) noexcept {
   auto* session = static_cast<CommandSession*>(context);
+
+  // The decoder already validated structure and CRC; decode re-reads the
+  // sequence so the replay policy sees the validated value, never a guess.
+  const Result<protocol::FrameView> view = protocol::FrameCodec::decode(frame);
+  if (view.is_err()) {
+    return view.error();
+  }
+  if (view.value().kind == protocol::FrameKind::kRequest) {
+    const u64 token =
+        (static_cast<u64>(session->replay_epoch_) << 32U) |
+        static_cast<u64>(view.value().sequence);
+    const protocol::ReplayWindow::Outcome outcome = session->replay_.accept(token);
+    if (outcome != protocol::ReplayWindow::Outcome::kAccepted) {
+      if (session->replayed_ != 0xFFFFFFFFU) {
+        ++session->replayed_;
+      }
+      return outcome == protocol::ReplayWindow::Outcome::kTooOld
+                 ? Error::kRollback
+                 : Error::kReplay;
+    }
+  }
+
   const Result<usize> response_length =
       session->router_.process(frame, ByteSpan(session->response_buffer_.data(),
                                                session->response_buffer_.size()));

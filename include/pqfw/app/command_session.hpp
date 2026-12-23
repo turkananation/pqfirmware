@@ -1,7 +1,8 @@
 #ifndef PQFW_APP_COMMAND_SESSION_HPP
 #define PQFW_APP_COMMAND_SESSION_HPP
 
-// Framed command session: byte-stream decoder -> command router -> writer.
+// Framed command session: byte-stream decoder -> replay window -> command
+// router -> writer.
 //
 // This is the app-layer policy half of the transport. The BSP owns the UART
 // registers and feeds received bytes in; responses go out through a writer
@@ -10,6 +11,11 @@
 //   0x0001 echo     request body is copied to the response
 //   0x0002 version  4 bytes: major, minor, patch, 0
 //   0x0003 quote    32-byte nonce -> signed measured-boot quote
+//
+// Request frames pass a ReplayWindow before dispatch. The transport frame
+// carries a 32-bit sequence and no epoch field, so the session supplies the
+// epoch: the replay token is (epoch << 32) | sequence. A duplicate or a
+// sequence older than the window is refused with no response.
 //
 // The session is default-constructed into static storage (constant
 // initialization: no .init_array, no guard variable, no heap) and configured
@@ -27,6 +33,7 @@
 #include "pqfw/core/types.hpp"
 #include "pqfw/protocol/command_router.hpp"
 #include "pqfw/protocol/frame_stream.hpp"
+#include "pqfw/protocol/replay_window.hpp"
 
 namespace pqfw {
 namespace app {
@@ -55,6 +62,7 @@ class CommandSession {
   constexpr CommandSession() noexcept
       : router_(),
         decoder_(),
+        replay_(),
         response_buffer_{},
         writer_(nullptr),
         writer_context_(nullptr),
@@ -63,6 +71,8 @@ class CommandSession {
         signer_(),
         attestation_(),
         responses_(0U),
+        replayed_(0U),
+        replay_epoch_(0U),
         initialized_(false) {}
 
   CommandSession(const CommandSession&) = delete;
@@ -83,6 +93,13 @@ class CommandSession {
 
   [[nodiscard]] u32 responses() const noexcept { return responses_; }
   [[nodiscard]] bool initialized() const noexcept { return initialized_; }
+  // Transport epoch mixed into the replay token. The frame has no epoch
+  // field, so a re-established transport sets it (default 0).
+  void set_replay_epoch(u32 epoch) noexcept { replay_epoch_ = epoch; }
+  [[nodiscard]] u32 replayed() const noexcept { return replayed_; }
+  [[nodiscard]] const protocol::ReplayWindow& replay_window() const noexcept {
+    return replay_;
+  }
   [[nodiscard]] protocol::CommandRouter& router() noexcept { return router_; }
   [[nodiscard]] protocol::FrameStreamDecoder& decoder() noexcept {
     return decoder_;
@@ -97,6 +114,7 @@ class CommandSession {
 
   protocol::CommandRouter router_;
   protocol::FrameStreamDecoder decoder_;
+  protocol::ReplayWindow replay_;
   std::array<u8, pqfw::kMaxFrameBytes> response_buffer_;
   Writer writer_;
   void* writer_context_;
@@ -105,6 +123,8 @@ class CommandSession {
   FunctionSigner signer_;
   AttestationService attestation_;
   u32 responses_;
+  u32 replayed_;
+  u32 replay_epoch_;
   bool initialized_;
 };
 

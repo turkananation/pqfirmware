@@ -6,10 +6,10 @@
 // startup.cpp onto the SiFive test finisher: 0 is a pass, anything else is the
 // pqfw Error value that failed.
 //
-// The RV32 secure-boot signature is LMS (and the HSS path is exercised too):
-// both are hash-based and fit the normative 64 KiB stack. ML-DSA-65 verify
-// needs about 116 KiB and remains the signature for larger platforms; its
-// vector and host test are kept in signed_test_image.hpp.
+// The RV32 secure boot supports LMS, HSS and ML-DSA-65: all fit the
+// normative 64 KiB stack. ML-DSA-65 verify was re-bound after PQCore reduced
+// its RV32 stack high-water from 116,484 to 46,228 bytes; LMS/HSS stay as the
+// hash-based alternatives and the image header selects the algorithm.
 //
 // This proves a real bare-metal RV32 secure-boot code path. qemu is not the
 // device: no timing, power, tamper or accelerator behaviour is exercised.
@@ -23,6 +23,7 @@
 #include "qemu_riscv32/lms_test_signer.hpp"
 #include "qemu_riscv32/pqcore_rv32_engine.hpp"
 #include "qemu_riscv32/qemu_test_entropy.hpp"
+#include "qemu_riscv32/signed_test_image.hpp"
 #include "qemu_riscv32/signed_test_image_lms.hpp"
 #include "qemu_riscv32/traps.hpp"
 #include "qemu_riscv32/uart16550.hpp"
@@ -116,6 +117,29 @@ int verify_hss_image(const pqfw::abi::PqcoreEngineApi& api) {
                       static_cast<pqfw::u32>(
                           pqfw::bsp::kRv32HssTestPublicKey.size()),
                       pqfw::bsp::kRv32HssSignedImageSku);
+}
+
+// ML-DSA-65 verify is now stack-feasible on RV32: PQCore reduced its
+// high-water from 116,484 to 46,228 bytes, inside the 64 KiB budget.
+int verify_mldsa_image(const pqfw::abi::PqcoreEngineApi& api) {
+  return verify_image(api, pqfw::bsp::kRv32SignedImage.data(),
+                      static_cast<pqfw::u32>(pqfw::bsp::kRv32SignedImage.size()),
+                      pqfw::bsp::kRv32TestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32TestPublicKey.size()),
+                      pqfw::bsp::kRv32SignedImageSku);
+}
+
+int verify_tampered_mldsa_image(const pqfw::abi::PqcoreEngineApi& api) {
+  std::array<pqfw::u8, pqfw::bsp::kRv32SignedImage.size()> tampered =
+      pqfw::bsp::kRv32SignedImage;
+  tampered[pqfw::kImageHeaderBytes] ^= 0xFFU;
+  return verify_image(api, tampered.data(),
+                      static_cast<pqfw::u32>(tampered.size()),
+                      pqfw::bsp::kRv32TestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32TestPublicKey.size()),
+                      pqfw::bsp::kRv32SignedImageSku);
 }
 
 // A one-byte payload corruption must be rejected by the SHA3-256 comparison.
@@ -245,9 +269,7 @@ extern "C" int pqfw_boot_main() {
 
   // RV32 secure boot: SHA3-256 payload hash + LMS signature. LMS verification
   // is hash-based and stays far below the normative 64 KiB stack. ML-DSA-65
-  // verify is measured at 0x1D114 = 119,060 bytes (about 116 KiB) and is
-  // therefore reserved for platforms with a larger stack; it is not called
-  // here and this boot does not claim it.
+  // is verified further below now that PQCore's stack reduction makes it fit.
   uart.write("secure boot: SHA3-256 + LMS (RV32 stack budget)\n");
   const int lms_result = verify_lms_image(engine);
   if (lms_result != 0) {
@@ -267,6 +289,23 @@ extern "C" int pqfw_boot_main() {
     return hss_result;
   }
   uart.write("secure boot: PASS (SHA3-256 + HSS)\n");
+
+  // ML-DSA-65 on RV32. PQCore's stack reduction makes it fit; it remains the
+  // larger-platform signature but is no longer unavailable here.
+  const int mldsa_result = verify_mldsa_image(engine);
+  if (mldsa_result != 0) {
+    uart.write("secure boot: FAIL (ML-DSA-65) error=");
+    uart.write_hex(static_cast<pqfw::u32>(mldsa_result));
+    uart.write("\n");
+    return mldsa_result;
+  }
+  uart.write("secure boot: PASS (ML-DSA-65)\n");
+  const int mldsa_tampered = verify_tampered_mldsa_image(engine);
+  if (mldsa_tampered == 0) {
+    uart.write("secure boot ML-DSA tamper check: FAIL (corrupt image accepted)\n");
+    return 1;
+  }
+  uart.write("secure boot ML-DSA tamper check: PASS (rejected)\n");
 
   // Negative: a corrupted payload never verifies.
   const int tampered = verify_tampered_lms_image(engine);

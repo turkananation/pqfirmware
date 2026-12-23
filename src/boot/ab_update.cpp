@@ -165,9 +165,9 @@ Result<void> AbUpdateManager::persist(const Metadata& proposed) noexcept {
 Result<void> AbUpdateManager::initialize() noexcept {
   const Result<Metadata> first = read_copy(0U);
   const Result<Metadata> second = read_copy(1U);
-  initialized_ = true;
   if (first.is_err() && second.is_err()) {
-    // A blank store is a valid empty state; anything else fails closed.
+    // A blank store is a valid empty state; anything else fails closed and
+    // leaves the instance uninitialized.
     std::array<u8, 2U * kRecordBytes> raw{};
     const Result<void> read =
         nvm_.read(base_offset_, ByteSpan(raw.data(), raw.size()));
@@ -178,6 +178,7 @@ Result<void> AbUpdateManager::initialize() noexcept {
     if (!blank) {
       return Error::kIntegrityFailed;
     }
+    initialized_ = true;
     newest_copy_ = 1U;
     return {};
   }
@@ -189,6 +190,7 @@ Result<void> AbUpdateManager::initialize() noexcept {
       metadata_ = second.value();
       newest_copy_ = 1U;
     }
+    initialized_ = true;
     return {};
   }
   // Exactly one copy survived: a torn write was rolled back.
@@ -200,6 +202,7 @@ Result<void> AbUpdateManager::initialize() noexcept {
     metadata_ = second.value();
     newest_copy_ = 1U;
   }
+  initialized_ = true;
   return {};
 }
 

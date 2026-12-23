@@ -64,6 +64,7 @@ void test_nvm_journal_power_loss_matrix();
 void test_nvm_journal_otp_floor();
 void test_nvm_journal_key_slot_binding();
 void test_nvm_journal_lms_store_coexistence();
+void test_nvm_journal_record_layout();
 void test_cast_and_pct_runners();
 // fault injection
 void test_fi_fsm_bitflip();
@@ -83,9 +84,11 @@ void test_attestation_real_mldsa();
 void test_ab_update_basic();
 void test_ab_update_recovery_and_trials();
 void test_ab_update_power_loss_matrix();
+void test_ab_update_corrupt_store_fails_closed();
 // framed transport
 void test_frame_stream_decoding();
 void test_command_session_dispatch();
+void test_command_session_replay();
 void test_command_session_fail_closed();
 // device lifecycle
 void test_lifecycle_forward_only();
@@ -93,6 +96,18 @@ void test_lifecycle_damaged_and_policy();
 void test_lifecycle_production_lock();
 // trap classification
 void test_trap_router();
+// tamper -> fault -> zeroize wiring
+void test_security_monitor();
+// signed-leaf handoff crash points and index comparator faults
+void test_boot_handoff();
+// accelerator HAL: descriptors, rings, doorbells, IRQ and kernel bindings
+void test_accelerator();
+// SIMD backend selection and counting kernel
+void test_simd_backend_selection();
+// key vault and PQCore crypto backend
+void test_crypto_backend_and_vault();
+// firmware <-> RTL co-simulation (live only in the verilator target)
+void test_verilator_cosim();
 
 int main() {
   test_types_checked_math();
@@ -156,6 +171,7 @@ int main() {
   test_nvm_journal_otp_floor();
   test_nvm_journal_key_slot_binding();
   test_nvm_journal_lms_store_coexistence();
+  test_nvm_journal_record_layout();
   test_cast_and_pct_runners();
 
   test_fi_fsm_bitflip();
@@ -175,9 +191,11 @@ int main() {
   test_ab_update_basic();
   test_ab_update_recovery_and_trials();
   test_ab_update_power_loss_matrix();
+  test_ab_update_corrupt_store_fails_closed();
 
   test_frame_stream_decoding();
   test_command_session_dispatch();
+  test_command_session_replay();
   test_command_session_fail_closed();
 
   test_lifecycle_forward_only();
@@ -185,6 +203,18 @@ int main() {
   test_lifecycle_production_lock();
 
   test_trap_router();
+
+  test_security_monitor();
+
+  test_boot_handoff();
+
+  test_accelerator();
+
+  test_simd_backend_selection();
+
+  test_crypto_backend_and_vault();
+
+  test_verilator_cosim();
 
   std::printf("pqfw layered host tests: %u checks, %u failures\n",
               pqfw::test::checks, pqfw::test::failures);

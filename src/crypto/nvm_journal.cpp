@@ -11,17 +11,6 @@ namespace {
 constexpr u32 kFlagCommitted = 1U << 0U;
 constexpr u32 kFlagReserved = 1U << 1U;
 
-constexpr usize kMagicOffset = 0U;
-constexpr usize kVersionOffset = 4U;
-constexpr usize kFlagsOffset = 6U;
-constexpr usize kGenerationOffset = 8U;
-constexpr usize kIndexOffset = 12U;
-constexpr usize kReservedOffset = 16U;
-constexpr usize kAuthLengthOffset = 20U;
-constexpr usize kAuthOffset = 24U;
-constexpr usize kMacOffset = 24U + 320U;
-constexpr usize kCrcOffset = kMacOffset + 32U;
-
 constexpr u16 read_le16_field(const u8* data) noexcept {
   return static_cast<u16>(static_cast<u32>(data[0]) |
                           (static_cast<u32>(data[1]) << 8U));
@@ -61,13 +50,13 @@ Result<void> NvmJournal::mac_slot(ByteSpan record) noexcept {
   }
   std::array<u8, kMacBytes> mac{};
   const Result<void> computed = mac_.compute(
-      mac_key_handle_, ConstByteSpan(record.data(), kMacOffset),
+      mac_key_handle_, ConstByteSpan(record.data(), NvmJournal::kMacOffset),
       ByteSpan(mac.data(), mac.size()));
   if (computed.is_err()) {
     return computed.error();
   }
   for (usize index = 0U; index < mac.size(); ++index) {
-    record[kMacOffset + index] = mac[index];
+    record[NvmJournal::kMacOffset + index] = mac[index];
   }
   return {};
 }
@@ -86,13 +75,13 @@ Result<NvmJournal::Record> NvmJournal::read_slot(usize slot) const noexcept {
   if (all_erased(raw.data(), raw.size())) {
     return record;
   }
-  if (read_le32(raw.data() + kMagicOffset) != kMagic ||
-      read_le16_field(raw.data() + kVersionOffset) != kVersion) {
+  if (read_le32(raw.data() + NvmJournal::kMagicOffset) != kMagic ||
+      read_le16_field(raw.data() + NvmJournal::kVersionOffset) != kVersion) {
     return record;  // torn or foreign: invalid, not fatal
   }
-  const u32 stored_crc = read_le32(raw.data() + kCrcOffset);
+  const u32 stored_crc = read_le32(raw.data() + NvmJournal::kCrcOffset);
   const u32 computed_crc =
-      crc32c(ConstByteSpan(raw.data(), kCrcOffset));
+      crc32c(ConstByteSpan(raw.data(), NvmJournal::kCrcOffset));
   if (stored_crc != computed_crc) {
     return record;
   }
@@ -107,25 +96,25 @@ Result<NvmJournal::Record> NvmJournal::read_slot(usize slot) const noexcept {
   }
   std::array<u8, kMacBytes> mac{};
   const Result<void> computed = mac_.compute(
-      mac_key_handle_, ConstByteSpan(raw.data(), kMacOffset),
+      mac_key_handle_, ConstByteSpan(raw.data(), NvmJournal::kMacOffset),
       ByteSpan(mac.data(), mac.size()));
   if (computed.is_err()) {
     return computed.error();
   }
-  if (!ct_equal_bytes(mac.data(), raw.data() + kMacOffset, mac.size())) {
+  if (!ct_equal_bytes(mac.data(), raw.data() + NvmJournal::kMacOffset, mac.size())) {
     return record;
   }
-  const u32 flags = read_le32(raw.data() + kFlagsOffset);
-  const u32 auth_length = read_le32(raw.data() + kAuthLengthOffset);
+  const u32 flags = read_le16_field(raw.data() + NvmJournal::kFlagsOffset);
+  const u32 auth_length = read_le32(raw.data() + NvmJournal::kAuthLengthOffset);
   if (auth_length > kAuthPathBytes) {
     return record;
   }
-  record.generation = read_le32(raw.data() + kGenerationOffset);
-  record.index = read_le32(raw.data() + kIndexOffset);
-  record.reserved = read_le32(raw.data() + kReservedOffset);
+  record.generation = read_le32(raw.data() + NvmJournal::kGenerationOffset);
+  record.index = read_le32(raw.data() + NvmJournal::kIndexOffset);
+  record.reserved = read_le32(raw.data() + NvmJournal::kReservedOffset);
   record.auth_length = auth_length;
   for (usize index = 0U; index < auth_length; ++index) {
-    record.auth_path[index] = raw[kAuthOffset + index];
+    record.auth_path[index] = raw[NvmJournal::kAuthOffset + index];
   }
   const bool committed = (flags & kFlagCommitted) != 0U;
   const bool reserved = (flags & kFlagReserved) != 0U;
@@ -154,24 +143,25 @@ Result<void> NvmJournal::write_slot(usize slot, bool committed, u32 index,
   for (usize pos = 0U; pos < raw.size(); ++pos) {
     raw[pos] = 0U;
   }
-  write_le32(raw.data() + kMagicOffset, kMagic);
-  write_le16_field(raw.data() + kVersionOffset, kVersion);
-  write_le32(raw.data() + kFlagsOffset,
-             committed ? kFlagCommitted : kFlagReserved);
-  write_le32(raw.data() + kGenerationOffset, generation_ + 1U);
-  write_le32(raw.data() + kIndexOffset, index);
-  write_le32(raw.data() + kReservedOffset, reserved);
-  write_le32(raw.data() + kAuthLengthOffset, static_cast<u32>(auth_path.size()));
+  write_le32(raw.data() + NvmJournal::kMagicOffset, kMagic);
+  write_le16_field(raw.data() + NvmJournal::kVersionOffset, kVersion);
+  write_le16_field(raw.data() + NvmJournal::kFlagsOffset,
+                   committed ? static_cast<u16>(kFlagCommitted)
+                             : static_cast<u16>(kFlagReserved));
+  write_le32(raw.data() + NvmJournal::kGenerationOffset, generation_ + 1U);
+  write_le32(raw.data() + NvmJournal::kIndexOffset, index);
+  write_le32(raw.data() + NvmJournal::kReservedOffset, reserved);
+  write_le32(raw.data() + NvmJournal::kAuthLengthOffset, static_cast<u32>(auth_path.size()));
   for (usize pos = 0U; pos < auth_path.size(); ++pos) {
-    raw[kAuthOffset + pos] = auth_path[pos];
+    raw[NvmJournal::kAuthOffset + pos] = auth_path[pos];
   }
   const Result<void> mac_done =
       mac_slot(ByteSpan(raw.data(), raw.size()));
   if (mac_done.is_err()) {
     return mac_done.error();
   }
-  write_le32(raw.data() + kCrcOffset,
-             crc32c(ConstByteSpan(raw.data(), kCrcOffset)));
+  write_le32(raw.data() + NvmJournal::kCrcOffset,
+             crc32c(ConstByteSpan(raw.data(), NvmJournal::kCrcOffset)));
 
   const u32 offset =
       base_offset_ + static_cast<u32>(slot) * static_cast<u32>(kRecordBytes);
@@ -189,7 +179,9 @@ Result<void> NvmJournal::write_slot(usize slot, bool committed, u32 index,
     return readback.error();
   }
   if (!readback.value().valid || readback.value().index != index ||
-      readback.value().committed != committed) {
+      readback.value().committed != committed ||
+      readback.value().generation != generation_ + 1U ||
+      readback.value().reserved != reserved) {
     return Error::kIntegrityFailed;
   }
   return {};

@@ -10,10 +10,11 @@
 //! - [`pqfw_rv32_lms_verify`] / [`pqfw_rv32_hss_verify`] - LMS/HSS verify.
 //! - [`pqfw_rv32_hss_levels`] - parse an HSS public key's level count.
 //!
-//! LMS/HSS is the RV32 secure-boot signature: it is hash-based, `no_std` and
-//! its verification stack is a small fraction of the 64 KiB budget, whereas
-//! ML-DSA-65 verify needs about 116 KiB. ML-DSA stays the signature for
-//! platforms with a larger stack.
+//! LMS/HSS and ML-DSA-65 are both available for the RV32 secure boot. LMS/HSS
+//! is hash-based and its verification stack is a small fraction of the 64 KiB
+//! budget; ML-DSA-65 verify fits too since PQCore reduced its RV32 stack
+//! high-water from 116,484 to 46,228 bytes. The image format selects the
+//! algorithm, so both remain supported.
 //!
 //! Return value: 0 on success, a negative value on failure. This is a test
 //! bring-up binding, not a validated module: no lifecycle, self-tests or

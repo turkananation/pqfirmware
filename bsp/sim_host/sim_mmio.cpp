@@ -132,6 +132,11 @@ Result<void> SimMmio::write32(u32 offset, u32 value) noexcept {
   if (offset == csr_absolute(abi::hal_regs::kWatchdogKick)) {
     return write_watchdog(value);
   }
+  // Interrupt-pending register is write-one-to-clear (schema policy).
+  if (offset == csr_absolute(abi::hal_regs::kCsrIrq)) {
+    window_[index.value()] = window_[index.value()] & ~value;
+    return {};
+  }
   if (offset == csr_absolute(abi::hal_regs::kFaultInjectDiag)) {
     return write_fault_inject(value, offset);
   }

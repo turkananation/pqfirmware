@@ -55,10 +55,29 @@ extern "C" abi::PqcoreError shim_sha3_256(
   return abi::PqcoreError{abi::kPqcoreOk, 0U};
 }
 
-// The ML-DSA-65 adapter (matching pqcore_mldsa65_verify) is intentionally not
-// instantiated here: measured verification needs about 116 KiB of stack, so
-// RV32 must refuse it. The shim still exports pqfw_rv32_mldsa65_verify for a
-// larger-stack BSP, which would add its own adapter.
+// ML-DSA-65 verify adapter (matching pqcore_mldsa65_verify). PQCore reduced
+// the RV32 verify stack high-water from 116,484 to 46,228 bytes (commit
+// d4faf2d), so it fits the 64 KiB normative budget and is bound here. The
+// shim performs no lifecycle or self-tests, so the indicator stays
+// non-approved and is never overridden.
+extern "C" abi::PqcoreError shim_mldsa65_verify(
+    abi::PqcoreModule module, abi::PqcoreConstBuffer public_key,
+    abi::PqcoreConstBuffer message, abi::PqcoreConstBuffer context,
+    abi::PqcoreConstBuffer signature,
+    abi::PqcoreServiceOutput* service_out) noexcept {
+  static_cast<void>(module);
+  if (service_out != nullptr) {
+    service_out->indicator = 1U;  // non-approved, never overridden
+    service_out->written = 0U;
+  }
+  const int result = pqfw_rv32_mldsa65_verify(
+      public_key.data, public_key.len, message.data, message.len, context.data,
+      context.len, signature.data, signature.len);
+  if (result != 0) {
+    return abi::PqcoreError{abi::kPqcoreAuthenticationFailed, 2U};
+  }
+  return abi::PqcoreError{abi::kPqcoreOk, 0U};
+}
 
 // Adapters matching pqcore_lms_verify / pqcore_hss_verify: no context
 // parameter, so the caller stages header prefix and payload into one message.
@@ -116,11 +135,10 @@ const abi::PqcoreEngineApi& rv32_engine_api() noexcept {
   static const abi::PqcoreEngineApi table = [] {
     abi::PqcoreEngineApi api{};
     api.module_sha3_256 = &shim_sha3_256;
-    // ML-DSA-65 verify is deliberately NOT bound on RV32: measured stack
-    // high-water is 0x1D114 = 119,060 bytes, which cannot fit the normative
-    // 64 KiB stack. Calling it would silently overflow, so the provider must
-    // fail closed (kNotInitialized) instead. Larger platforms bind it through
-    // their own engine table (the host engine does).
+    // ML-DSA-65 verify fits the normative 64 KiB stack after PQCore's
+    // optimization (measured 46,228 bytes standalone); LMS/HSS stay bound as
+    // the hash-based alternatives.
+    api.mldsa65_verify = &shim_mldsa65_verify;
     api.lms_verify = &shim_lms_verify;
     api.hss_verify = &shim_hss_verify;
     api.hss_public_key_levels = &shim_hss_levels;

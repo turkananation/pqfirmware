@@ -338,3 +338,46 @@ void test_nvm_journal_lms_store_coexistence() {
   PQFW_CHECK(reopened.committed_index() == 1U);
   PQFW_CHECK(reopened.burned_reservations() == 1U);
 }
+
+void test_nvm_journal_record_layout() {
+  // The record layout is a contract: flags is 16 bits at offset 6 and the
+  // generation starts at offset 8, so no field overlaps another.
+  Fixture fixture;
+  NvmJournal journal = fixture.journal();
+  PQFW_CHECK(journal.provision(5U).is_ok());
+
+  std::array<u8, 2U * NvmJournal::kRecordBytes> raw{};
+  PQFW_CHECK(fixture.nvm.read(0U, ByteSpan(raw.data(), raw.size())).is_ok());
+  PQFW_CHECK(pqfw::read_le32(raw.data() + NvmJournal::kMagicOffset) ==
+             NvmJournal::kMagic);
+  PQFW_CHECK(pqfw::read_le16(raw.data() + NvmJournal::kVersionOffset) ==
+             NvmJournal::kVersion);
+  PQFW_CHECK(pqfw::read_le16(raw.data() + NvmJournal::kFlagsOffset) == 1U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + NvmJournal::kGenerationOffset) == 1U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + NvmJournal::kIndexOffset) == 5U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + NvmJournal::kReservedOffset) ==
+             NvmJournal::kNoReservation);
+  PQFW_CHECK(NvmJournal::kFlagsOffset + sizeof(pqfw::u16) ==
+             NvmJournal::kGenerationOffset);
+
+  // A durable reservation is a separate slot: flags reserved, index one above
+  // the reserved leaf, generation advanced.
+  PQFW_CHECK(journal.reserve().is_ok());
+  PQFW_CHECK(fixture.nvm.read(0U, ByteSpan(raw.data(), raw.size())).is_ok());
+  const usize slot1 = NvmJournal::kRecordBytes;
+  PQFW_CHECK(pqfw::read_le16(raw.data() + slot1 + NvmJournal::kFlagsOffset) == 2U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + slot1 + NvmJournal::kGenerationOffset) == 2U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + slot1 + NvmJournal::kIndexOffset) == 6U);
+  PQFW_CHECK(pqfw::read_le32(raw.data() + slot1 + NvmJournal::kReservedOffset) == 5U);
+
+  // Every header byte is authenticated. Flipping the high byte of the flags
+  // field invalidates the slot, and recovery burns the possibly-signed leaf.
+  fixture.nvm.inject_torn_write(
+      static_cast<u32>(slot1 + NvmJournal::kFlagsOffset + 1U), 0xFFU);
+  NvmJournal recovered = fixture.journal();
+  PQFW_CHECK(recovered.initialize().is_ok());
+  PQFW_CHECK(recovered.committed_index() == 6U);
+  PQFW_CHECK(recovered.burned_reservations() == 1U);
+  const Result<pqfw::crypto::ReservationToken> next = recovered.reserve();
+  PQFW_CHECK(next.is_ok() && next.value().index() == 6U);
+}

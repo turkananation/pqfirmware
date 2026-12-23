@@ -29,6 +29,23 @@ inline constexpr u32 kFaultCfiStepLatch = 0x3333CCCCU;
 inline constexpr u32 kFaultCfiFinal =
     cfi_mix(cfi_mix(kFaultCfiInitial, kFaultCfiStepDispatch), kFaultCfiStepLatch);
 
+// CFI token chain for the signed-leaf handoff: reserve, compare, sign, commit.
+// A skipped or reordered step (fault-injected control flow) cannot produce the
+// final token, so the handoff latches instead of signing.
+inline constexpr u32 kHandoffCfiInitial = 0x1D0A5EEDU;
+inline constexpr u32 kHandoffCfiStepReserve = 0x2468ACE0U;
+inline constexpr u32 kHandoffCfiStepCompare = 0x0BADF00DU;
+inline constexpr u32 kHandoffCfiStepSign = 0x600DCAFEU;
+inline constexpr u32 kHandoffCfiStepCommit = 0x13579BDFU;
+inline constexpr u32 kHandoffCfiAfterReserve =
+    cfi_mix(kHandoffCfiInitial, kHandoffCfiStepReserve);
+inline constexpr u32 kHandoffCfiAfterCompare =
+    cfi_mix(kHandoffCfiAfterReserve, kHandoffCfiStepCompare);
+inline constexpr u32 kHandoffCfiAfterSign =
+    cfi_mix(kHandoffCfiAfterCompare, kHandoffCfiStepSign);
+inline constexpr u32 kHandoffCfiFinal =
+    cfi_mix(kHandoffCfiAfterSign, kHandoffCfiStepCommit);
+
 class CfiTokenGuard {
  public:
   constexpr explicit CfiTokenGuard(u32 initial_token) noexcept

@@ -31,10 +31,19 @@ SECTIONS
         _stext = .;
         KEEP(*(.text._start))
         *(.text .text.*)
+        . = ALIGN(4);
+        _etext = .;
+    } > RAM
+
+    /* Constants are a separate output section so PMP can map them read-only.
+     * The symbols are consumed by bsp/qemu_riscv32/pmp.cpp. */
+    .rodata : ALIGN(4)
+    {
+        _srodata = .;
         *(.rodata .rodata.*)
         *(.srodata .srodata.*)
         . = ALIGN(4);
-        _etext = .;
+        _erodata = .;
     } > RAM
 
     .data : ALIGN(4)
@@ -58,12 +67,16 @@ SECTIONS
         _ebss = .;
     } > RAM
 
-    /* Critical security parameter reservation, kept from host_sim.ld. */
+    /* Critical security parameter reservation: the full normative 16 KiB
+     * region is reserved so PMP can map it read/write, never execute, even
+     * when the image carries no CSP data. */
     .csp_ram (NOLOAD) : ALIGN(4)
     {
         _scsp = .;
         *(.csp_ram .csp_ram.*)
         . = ALIGN(4);
+        _csp_content_end = .;
+        . = _scsp + 16K;
         _ecsp = .;
     } > RAM
 
@@ -76,13 +89,14 @@ SECTIONS
         _estack = .;
     } > RAM
 
-    /* Canary reservation above the stack, kept from host_sim.ld. Without an
-     * MPU/PMP it is checked only by software that reads the symbols. */
+    /* Canary reservation above the stack. The extra guard window gives PMP a
+     * non-empty no-access region; software must never legitimately touch it. */
     .canary (NOLOAD) : ALIGN(4)
     {
         _scanary_start = .;
         KEEP(*(.canary))
         . = ALIGN(4);
+        . = . + 0x1000;
         _scanary_end = .;
     } > RAM
 
@@ -99,6 +113,8 @@ SECTIONS
 
     ASSERT(SIZEOF(.csp_ram) <= 16K,
            "ERROR: critical security parameter RAM exceeds its 16 KiB region")
+    ASSERT(_csp_content_end <= _ecsp,
+           "ERROR: critical security parameter content exceeds its 16 KiB region")
     ASSERT(_estack <= _scanary_start,
            "ERROR: stack allocation infringes the canary region")
     ASSERT(_stack_size == 0x10000,
