@@ -78,8 +78,8 @@ Negative:
 
 - Two floor mechanisms to provision, test and recover, and they can disagree
   after a crash.
-- OTP wear: one bit per block, so `block` signatures per bit; the 256-byte cap
-  bounds each key's share.
+- OTP wear: one bit per block, so `block` signatures per bit; the per-domain
+  floor bounds each domain's share.
 - The secure element adds an external component, a bus, a driver, a failure
   policy and its own wear limit. One SE transaction per reservation can
   dominate latency.
@@ -118,12 +118,18 @@ Negative:
 - `h = 25` signs in the extended arena profile (1,280 pages), so a 16,384-leaf block at `h=25` is a real configuration; the constrained profile keeps it verify-only.
 - The SE interface default is SPI with HMAC mutual authentication under an OTP symmetric key; the part needs owner sign-off (resolution 4).
 
+### Crypto-agility resolution (2026-12-23, owner may override)
+
+- One monotonic floor and one secure-element counter range per **domain**, not per key. The OTP floor table is 8 × 64 B with a 1,024 B pool.
+- The SE must keep per-domain counters; a single global counter would let one domain's advance raise another's floor.
+- A 64-byte domain entry holds a 384-bit floor, so the minimum block is 131,072 leaves at h=25. The SE counter remains the exact primary floor.
+
 ## Proposed resolutions (needs owner sign-off)
 
-- OTP allocation: at most seven OTP-floored stateful keys; seven capped keys
-  plus 144 B of non-floor data are 1,936 B of 2,048 B. An eighth key would need
-  the OTP window grown to at least 2,192 B. Minimum blocks to fit the cap:
-  h=20 512, h=25 16,384: `STATEFUL_TREE_STORAGE.md` §10.2.
+- OTP allocation: per domain, not per key - 512 B root/helper, 8 × 64 B floors,
+  1,024 B pool. A 64-byte domain entry holds a 384-bit floor, so the minimum
+  block is 4 at h=10, 256 at h=16, 4,096 at h=20 and 131,072 at h=25;
+  `STATEFUL_TREE_STORAGE.md` §10.2.
 - Secure-element command set, authentication and failure behavior:
   `KEY_MANAGEMENT.md` §12.7 and `HARDWARE_INTEGRATION.md` §10.1.
 

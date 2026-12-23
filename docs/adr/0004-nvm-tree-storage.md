@@ -150,8 +150,15 @@ Negative:
 
 - Arena grows to **256 pages (1 MiB)** with `U = 3`; split boot 8, attestation 4, four signing keys 48 each, spare 52 (resolutions 2, 10). Per-key wear counters are SSE-owned (resolution 7).
 - Two arena profiles: **constrained** 256 pages (`h ≤ 20` signing, `h = 25` verify-only) and **extended** 1,280 pages (all sets signing, 5 MiB of flash). Extended is recommended when h=25 signing is required.
-- Attestation key is **`h = 10`** (resolution 1); at most **seven OTP-floored stateful keys** per device with block sizes fitting 256 B each - 1,936 B with non-floor data; an eighth key would need a 2,192 B OTP window (hardware decision) - one `otp_map` module owns OTP (resolution 8).
+- Attestation key is **`h = 10`** (resolution 1); OTP is allocated per **domain** (512 B root/helper, 8 × 64 B floors, 1,024 B pool) so the key count is unbounded within a domain - one `otp_map` module owns OTP (resolution 8, crypto-agility resolution).
 - Exhaustion keeps the terminal record for audit and erases key slots and secret material; verify-only retention is public material only (resolution 8).
+
+### Crypto-agility resolution (2026-12-23, owner may override)
+
+- OTP is allocated per **security domain** (boot, attestation, signing, recovery, reserved), never per key: 512 B root/helper, 8 × 64 B domain floors, 1,024 B pool.
+- A re-key stays in its domain above the floor and consumes **no OTP**; the old key is verify-only. The eighth-key problem disappears.
+- Algorithm identity (algorithm id, parameter-set id, key id, domain, generation) lives in the journal metadata, not in hardware. Vault slots are reusable and the PQCore registry is the algorithm truth.
+- The SSE exposes `STS_DOMAIN_SELECT`/`STS_DOMAIN_STATUS` plus the selected domain's `STS_FLOOR`; fail closed on a domain mismatch or an unavailable floor.
 
 ## Proposed resolutions (needs owner sign-off)
 

@@ -343,8 +343,7 @@ compare-and-swap over a `StateStore` (`StateStore::advance(expected, next)`,
 (`nvm_journal.hpp:109-111`), one bit per block. The pre-lock code used one
 global `kFloorBlockSize = 1024` (`nvm_journal.cpp:198-218`): 32 words = 1024
 bits = 1024 blocks = 1,048,576 leaves. Locked decisions 1-2 keep OTP as a floor
-but make the block size per-parameter-set metadata (offset 11 of the journal
-header, §5.5), and add the hardware counter as the exact floor.
+but make the block size per-domain metadata (journal header byte 14, §5.5), and add the hardware counter as the exact floor.
 
 Capacity limits, derived from the schema and code:
 
@@ -368,7 +367,8 @@ records the computed budget at provisioning. Arithmetic: at `h=20` a block of
 16,384 leaves (`2^25 / 2048`). The cap is a maximum, not an allocation: eight
 keys at 256 B would consume the entire 2048-byte OTP window, leaving nothing
 for the root, PUF helper, lifecycle and SVN. The per-key budgets must be
-summed at provisioning and the sum must fit.
+summed at provisioning and the sum must fit. (Crypto-agility resolution:
+OTP is now per domain, so the sum is over domains, not keys; see §10.2 and §11.)
 
 ### 5.5 Locked: expanded `NvmJournal` record v1 (1,024 bytes per slot)
 
@@ -382,18 +382,22 @@ MAC-then-CRC discipline and the reserve-before-sign protocol.
 | 0 | 4 | magic | LE u32 `0x4A524E4C` ("JRNL") | unchanged |
 | 4 | 2 | version | LE u16 = 1 | unchanged |
 | 6 | 2 | flags | LE u16 | bit0 committed, bit1 reserved, bit2 exhausted |
-| 8 | 2 | params_id | LE u16 | 1 = LMS/HSS, 2 = XMSS |
-| 10 | 1 | levels | u8 | HSS levels, 1 for XMSS |
-| 11 | 1 | floor_block_log2 | u8 | OTP floor block = 2^value leaves; per-parameter-set metadata *(locked 2)* |
-| 12 | 8 | generation | LE u64 | strictly increasing |
-| 20 | 32 | index vector | 8 × LE u32 | XMSS: `index[0]` = low half, `index[1]` = high half of u64; HSS level `i` in `index[i]`, level 0 most significant |
-| 52 | 8 | epoch | LE u64 | ceremony epoch (`reservation.rs:48-78`) |
-| 60 | 2 | auth_length | LE u16 | ≤ 800 |
-| 62 | 2 | reserved | - | must be zero |
-| 64 | 800 | auth path | raw | `h*n`, zero-padded |
-| 864 | 32 | MAC | HMAC-SHA-256 | over bytes 0..863, device-bound key in a key slot |
-| 896 | 4 | CRC-32C | LE u32 | over bytes 0..895 |
-| 900 | 124 | padding | 0x00 | 1,024-byte slot boundary |
+| 8 | 2 | algorithm_id | LE u16 | agility metadata (§11.4): LMS, XMSS, ML-DSA, ... |
+| 10 | 2 | parameter_set_id | LE u16 | the set within the algorithm |
+| 12 | 1 | domain_id | u8 | boot, attestation, signing, recovery, reserved (§11.2) |
+| 13 | 1 | levels | u8 | HSS levels, 1 for XMSS |
+| 14 | 1 | floor_block_log2 | u8 | OTP floor block = 2^value leaves; per-domain metadata |
+| 15 | 1 | reserved | - | must be zero |
+| 16 | 8 | generation | LE u64 | strictly increasing |
+| 24 | 32 | index vector | 8 × LE u32 | XMSS: `index[0]` = low half, `index[1]` = high half of u64; HSS level `i` in `index[i]`, level 0 most significant |
+| 56 | 4 | key_id | LE u32 | identifies the key within the domain |
+| 60 | 8 | epoch | LE u64 | ceremony epoch (`reservation.rs:48-78`) |
+| 68 | 2 | auth_length | LE u16 | ≤ 800 |
+| 70 | 2 | reserved | - | must be zero |
+| 72 | 800 | auth path | raw | `h*n`, zero-padded |
+| 872 | 32 | MAC | HMAC-SHA-256 | over bytes 0..871, device-bound key in a key slot |
+| 904 | 4 | CRC-32C | LE u32 | over bytes 0..903 |
+| 908 | 116 | padding | 0x00 | 1,024-byte slot boundary |
 
 Two slots = 2 KiB per key. This matches the `FIRMWARE_REQUIREMENTS.md:186-189`
 estimate ("under 2 KiB") and the index capacity needed by
@@ -717,62 +721,61 @@ signatures. At `h=10` the tree holds 1,024 quotes, so one page covers it; four
 pages are assigned, i.e. 40,000 signatures of quota, and the tree is the real
 limit.
 
-### 10.2 OTP budget allocation
+### 10.2 OTP allocation: per security domain
 
-**Policy (follow-up, 2026-12-23): at most seven OTP-floored stateful keys per
-device** (raised from four). Per-key budgets are computed from height and block
-size, capped at 256 B each, and recorded at provisioning.
+**Crypto-agility resolution (2026-12-23):** OTP is allocated per **security
+domain**, never per key or algorithm. A key consumes no OTP. Each domain has
+one monotonic floor and one secure-element counter range, and a re-key stays
+inside the domain above its floor. The earlier per-key cap of 256 B and the
+"seven-key" table are therefore superseded: there is no eighth-key problem,
+because keys do not own OTP.
 
-**Formula:** `bits(h, block) = ceil(2^h / block)`, `bytes = ceil(bits/8)`;
-refuse if `bytes > 256` or if the sum exceeds the window.
+**OTP map within the 2,048-byte window (relative offsets):**
 
-**Non-floor usage (proposal):** PUF helper 64 B + OTP fallback root 32 B +
-lifecycle 12 B + SVN 4 B + firmware-key digest 32 B = **144 B**.
+| Region | Offset | Bytes | Contents |
+| --- | ---: | ---: | --- |
+| Root/helper | 0x000 | 512 | PUF helper 64, fallback root 32, lifecycle 12, SVN 4, firmware-key digest 32, root digest 32 = 176 used, 336 spare |
+| Domain-floor table | 0x200 | 512 | 8 entries × 64 B |
+| Reserved pool | 0x400 | 1,024 | future domain entries or floor growth |
+| **Total** | | **2,048** | |
 
-**Minimum block that fits the 256 B cap** (`block ≥ 2^h / 2048`):
+**Domain entry (64 B):**
 
-| h | Minimum block | Floor bits | Floor bytes |
+| Offset | Size | Field |
+| ---: | ---: | --- |
+| 0 | 1 | version |
+| 1 | 1 | domain id |
+| 2 | 1 | `block_log2` |
+| 3 | 1 | flags (bit0 enabled, bit1 sealed, bit2 retired) |
+| 4 | 8 | SE counter base (u64) |
+| 12 | 4 | SE counter count (u32) |
+| 16 | 48 | floor bitfield (384 bits) |
+
+**Utilisation:**
+
+| Domains in use | Floor bytes used | Free in table | Reserved pool |
 | ---: | ---: | ---: | ---: |
-| 10 | 1 | 1,024 | 128 of 256 used |
-| 16 | 32 | 2,048 | 256 (cap) |
-| 20 | 512 | 2,048 | 256 (cap) |
-| 25 | 16,384 | 2,048 | 256 (cap) |
+| 4 (boot, attestation, signing, recovery) | 256 | 256 | 1,024 |
+| 8 | 512 | 0 | 1,024 |
+| 8 + 16 from the pool | 1,024 | 0 | 0 (24 domains total) |
 
-**OTP table (floor + 144 B non-floor):**
+**Per-domain floor capacity (384 bits):**
 
-| Floored keys | Floor at cap | + non-floor | Of 2,048 B | Verdict |
-| ---: | ---: | ---: | ---: | --- |
-| 4 | 1,024 | 1,168 | 57.0% | fits |
-| 7 | 1,792 | 1,936 | 94.5% | fits, 112 B left |
-| 8 | 2,048 | 2,192 | 107.0% | **does not fit** |
+| h | Minimum power-of-two block | Bits used at that block |
+| ---: | ---: | ---: |
+| 10 | 4 | 256 |
+| 16 | 256 | 256 |
+| 20 | 4,096 | 256 |
+| 25 | 131,072 | 256 |
 
-An eighth key would need the OTP/eFuse window grown to **at least 2,192 B**.
-That is a hardware decision: the OTP region is 2,048 B at reserved-window
-offset 0x800 (`register_schema.toml:364-371`), so growing it means re-laying
-out the reserved window (for example moving the OTP base down into the free
-0x008-0x7FF space) or adding a second OTP region - a schema and silicon change,
-not a firmware one.
+The 64-byte entry cannot hold a fine-grained floor for `h=25`: the block must
+be 131,072 leaves. That is acceptable because the secure-element counter is the
+exact primary floor and the OTP floor is a backstop.
 
-**Re-key consequence:** the extended profile uses all seven floored keys, so a
-re-key needs an eighth OTP allocation. Either the window grows to 2,192 B, or a
-retired key's address range is reused - which is safe only if no bit of it was
-ever burned, and that cannot be guaranteed after a key has signed. The owner
-should decide this before the first extended-profile re-key.
-
-**Worked extended-profile device** (seven floored keys: boot, attestation, four
-signing, h=25):
-
-| Item | Bytes |
-| --- | ---: |
-| Boot key (h=10, block 1,024) | 1 |
-| Attestation key (h=10, block 256) | 1 |
-| Signing keys 0-3 (h=20, block 512) | 256 each = 1,024 |
-| h=25 key (block 16,384) | 256 |
-| Non-floor (helper, root, lifecycle, SVN, digest) | 144 |
-| **Total** | **1,426 of 2,048 (69.6%)** |
-
-The all-at-cap figure of 1,936 B is the worst case; this mix uses 1,426 B.
-OTP is one-way, so the sum must be computed before any burn.
+**Claiming a new domain:** burn the enable bit of a free entry, write the domain
+id, block size and SE counter range, and record it in `otp_map` - one-way,
+never re-used after retirement. When the table is full, take an entry from the
+1,024-byte pool (16 more entries).
 
 ### 10.3 Supported parameter sets
 
@@ -828,31 +831,122 @@ defined.
 One `otp_map` module in firmware owns the allocation table; PQFoundry provisions
 it. Every consumer takes an enum from that map rather than a raw word base.
 
-## 11. Open questions after the resolutions
+## 11. Crypto-agility resolution (2026-12-23, owner may override)
+
+### 11.1 Principle
+
+OTP is allocated per **security domain**, never per key or algorithm.
+Algorithm truth lives in **metadata** (journal record, vault blob, PQCore
+registry), not in hardware. Re-keying stays inside a domain.
+
+### 11.2 Domain registry
+
+| Id | Domain | Purpose | OTP entry | SE counter range *(proposal)* | Default keys |
+| ---: | --- | --- | ---: | --- | --- |
+| 0 | boot | boot-chain signing state | 0x200 | [0, 2^32) | boot key |
+| 1 | attestation | device attestation quotes | 0x240 | [2^32, 2^33) | attestation key |
+| 2 | signing | application signing | 0x280 | [2^33, 2^34) | signing keys |
+| 3 | recovery | recovery / RMA signing | 0x2C0 | [2^34, 2^35) | recovery key |
+| 4-7 | reserved | future | 0x300-0x3C0 | ranges 4-7 | none |
+
+The exact SE range split is a proposal; the requirement is one range per
+domain (resolution 1).
+
+### 11.3 Re-key inside a domain
+
+- The new key starts **above the domain floor** (OTP floor and SE counter).
+- The old key is retired **verify-only** with a terminal journal record.
+- **No OTP allocation is consumed** by the re-key.
+- The domain floor never decreases; the SE counter advances.
+- The extended-profile re-key reuses the signing domain's floor, so the
+  eighth-key problem disappears entirely.
+
+### 11.4 Algorithm agility in metadata
+
+The journal record carries `algorithm_id` (offset 8), `parameter_set_id` (10),
+`domain_id` (12), `levels` (13), `floor_block_log2` (14), `key_id` (56),
+`epoch` (60), `generation` (16) and the index vector (24).
+
+- **Key vault:** slots hold wrapped key blobs with a purpose/algorithm/
+  generation header. A slot is not permanently bound to an algorithm; after
+  retirement it may be reused for another.
+- **Algorithm truth:** the accelerator kernel traits
+  (`pqcore-hw-backend`) and the PQCore registry.
+- **Adding an algorithm:** a firmware update and a metadata id - no OTP or
+  register-map change. A new kernel may still need datapath work, but the
+  register contract and the OTP map do not change.
+
+### 11.5 SSE domain interface
+
+| Register | Offset | Behaviour |
+| --- | ---: | --- |
+| `STS_DOMAIN_SELECT` | 0x0E0 | RW domain id 0-7; refused while a reservation is outstanding |
+| `STS_DOMAIN_STATUS` | 0x0E4 | RO: enabled/sealed, SE counter present, current key id, floor block |
+| `STS_FLOOR0/1` | 0x078/0x07C | RO floor of the selected domain (no offset change) |
+| `STS_FLOOR_BLOCK` | 0x0D0 | RW block of the selected domain |
+
+Counter read/advance: the SSE reads the selected domain's OTP floor and SE
+counter, returns their maximum in `STS_FLOOR`, and on a reservation advances
+the SE counter and burns OTP bits at block boundaries.
+
+Fail-closed rules:
+
+| Condition | Response |
+| --- | --- |
+| Invalid or disabled domain selected | `DOMAIN_INVALID`, no state change |
+| Journal record's domain differs from the selection | `DOMAIN_MISMATCH`, refuse |
+| SE or OTP floor unavailable | `FLOOR_UNAVAILABLE`, refuse signing |
+| SE counter below the last observed value | latch `ROLLBACK`, refuse |
+| Domain switch with an outstanding reservation | refuse |
+| OTP floor ahead of the journal index | `kRollback` |
+
+### 11.6 Attestation is a domain, not an algorithm
+
+The attestation **domain** is fixed; its **algorithm** is metadata. The earlier
+R2-7 choice of a stateful LMS/XMSS attestation key is therefore an algorithm
+selection, not an architectural constant: ML-DSA is possible where the platform
+supports it. If a stateful algorithm is selected, §5.3 of `KEY_MANAGEMENT.md`
+applies. The certificate chain binds the domain's current key and must be
+re-issued on re-key.
+
+### 11.7 Hybrid session metadata
+
+Algorithm ids (X25519, ML-KEM-768, HKDF-SHA-256) come from metadata and are
+bound in the transcript. **No downgrade:** a missing half, an unknown id or a
+single-KEM offer is rejected, and the confirmation MACs cover the transcript.
+X25519 stays in the firmware transport, outside the FIPS boundary.
+
+## 12. Open questions after the resolutions
 
 Resolved by the resolutions: arena size and split, attestation height, `h=25`
 signing support, wear-counter ownership, OTP map ownership, OTP key count and
 block sizing, BDS charging.
 
+Resolved by the crypto-agility resolution: OTP ownership (per domain), the
+eighth-key problem (no per-key OTP), re-key OTP cost (none), the domain floor
+table and reserved pool, and metadata-based algorithm agility.
+
 Still open:
 
 1. **Secure-element part** - no part is purchased; the SPI choice and HMAC
-   mutual authentication need owner sign-off (procurement).
+   mutual authentication need owner sign-off (procurement). Does the part
+   support per-domain counters?
 2. **X25519 implementation** - exact vetted implementation needs owner
    sign-off; it lives in the firmware transport layer, outside the FIPS
    boundary.
 3. **PUF `R`/`B` measurement** - measured per device at provisioning and stored
    in OTP; the measurement procedure and pass criteria are not defined.
-4. **h=25 enablement** - resolved by the extended profile (1,280 pages); what
-   remains is the owner's choice of which profile ships by default.
+4. **Arena profile default** - extended (all sets) or constrained (h ≤ 20)?
 5. **Attestation certificate chain** - storage size, verification and
-   revocation.
+   revocation; the attestation algorithm is now metadata.
 6. **External node-store bus** - HAL driver first; bus/controller open.
 7. **Custody operations** - share locations and restore rehearsal.
-8. **Wear-counter register exposure** - the SSE owns the counters; the MMIO
-   shape is proposed in `HARDWARE_INTEGRATION.md` §11.
+8. **Metadata id registry** - who assigns `algorithm_id` / `parameter_set_id`
+   values, and how are they kept unique across firmware releases?
+9. **Vault slot reuse policy** - after retirement, is a slot immediately reusable across algorithms, and who certifies the wrapped blob's erase?
+10. **SE counter range assignment** - the per-domain base/count split is a proposal.
 
-## 12. Non-claims
+## 13. Non-claims
 
 No hardware has been tested. No power-loss campaign has run on a real device.
 No constant-time property is claimed for firmware traversal (PQCore owns the CT

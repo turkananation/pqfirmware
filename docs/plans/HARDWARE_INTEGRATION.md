@@ -36,7 +36,7 @@ later sections describe how the design implements them.
 | # | Locked decision | Consequence for this plan | Closes |
 | ---: | --- | --- | --- |
 | 1 | OTP block floor **and** hardware monotonic counter; effective floor = max; the AON counter is never cleared by a zeroize reset | `STS_FLOOR` reports the max; the counter lives in the secure element (R2-11) and survives every zeroize reset | §9 item 4 |
-| 2 | OTP block size is per-parameter-set metadata | New `STS_FLOOR_BLOCK` register (0x0D0) and `floor_block_log2` in the journal header | - |
+| 2 | OTP block size is per-parameter-set metadata | New `STS_FLOOR_BLOCK` register (0x0D0) and `floor_block_log2` in the journal header. Crypto-agility resolution: the block belongs to the domain entry | - |
 | 3 | All SP 800-208 sets are supported for signing | Node-store DMA and BDS are mandatory; `h=25` is a supported (slow) path | - |
 | 4 | Node store uses both media by height | `STS_NODE_MEDIA` bit (on-chip / external) plus `STS_NODE_ADDR/LEN` | `STATEFUL_TREE_STORAGE.md` §9 Q3 |
 | 5 | BDS `k = 4` default | `STS_PARAMS` field value 4; retained nodes 11 | §9 item 5 |
@@ -241,7 +241,7 @@ extend it to what an implementer needs.
 | 0x050 | `STS_ERROR` | W1C | 0 | 8-bit code + 8-bit detail, 0 = none |
 | 0x054-0x070 | `STS_INDEX0..STS_INDEX7` | RO | 0 | committed index vector, 8 × u32; XMSS uses INDEX0 = low half and INDEX1 = high half of the u64 index; HSS puts level `i` in INDEX`i` (level 0 most significant) |
 | 0x074 | `STS_RESERVED_INDEX` | RO | `0xFFFFFFFF` | leaf currently reserved, `0xFFFFFFFF` = none |
-| 0x078-0x07C | `STS_FLOOR0..1` | RO | 0 | monotonic floor, u64 |
+| 0x078-0x07C | `STS_FLOOR0..1` | RO | 0 | monotonic floor of the selected domain, u64 |
 | 0x080-0x084 | `STS_GENERATION0..1` | RO | 0 | journal generation, u64 |
 | 0x088 | `STS_AUTH_LEN` | RO | 0 | current auth-path length |
 | 0x08C | `STS_CACHE_ADDR` | RW | 0 | shared-I/O offset for auth-path transfer |
@@ -259,11 +259,13 @@ extend it to what an implementer needs.
 | 0x0C4 | `STS_CAPABILITIES` | RO | - | bit0 counter, bit1 HMAC, bit2 cache, bit3 node DMA, bit4 redundant compare, bit5 zeroize, bit6 HSS vector |
 | 0x0C8 | `STS_IRQ` | W1C | 0 | DONE 0, ERROR 1, FLOOR 2, FAULT 3 |
 | 0x0CC | `STS_IRQ_ENABLE` | RW | 0 | same bits |
-| 0x0D0 | `STS_FLOOR_BLOCK` | RW | 0 | OTP floor block in leaves (power of two); per-parameter-set metadata *(locked 2)* |
+| 0x0D0 | `STS_FLOOR_BLOCK` | RW | 0 | OTP floor block of the selected domain, in leaves (power of two); per-domain metadata (crypto-agility resolution) |
 | 0x0D4 | `STS_NODE_MEDIA` | RW | 0 | bit0: 0 = on-chip NVM, 1 = external NVM *(locked 4)* |
 | 0x0D8 | `STS_WEAR_USED` | RO | 0 | erased pages charged to the selected key (SSE-owned, resolution 7) |
 | 0x0DC | `STS_WEAR_QUOTA` | RO | 0 | page quota of the selected key |
-| 0x0E0-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
+| 0x0E0 | `STS_DOMAIN_SELECT` | RW | 0 | security domain id 0-7; refused while a reservation is outstanding (crypto-agility resolution) |
+| 0x0E4 | `STS_DOMAIN_STATUS` | RO | 0 | enabled/sealed, SE counter present, current key id, floor block |
+| 0x0E8-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
 
 This leaves 0x100-0x7FC free for a future cache data window or an extended
 index area. `STS_PARAMS` bits 27-24 carry BDS `k`; the locked default is 4
@@ -508,7 +510,7 @@ PQCore hardware milestones (`HARDWARE_ENABLEMENT.md:121-129`).
 | Phase | Work | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- |
 | H0 Schema + model | Add SSE registers to `register_schema.toml`; regenerate; implement in `SimMmio`; sync header | `check-register-schema.sh` passes; `check-abi` passes; host tests cover access policy (RO/W1C/WO magic) | none |
-| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over a page/wear decorator on the 8 KiB `SimNvm` *(R2-2)*, shared arena with per-key quotas *(R2-1)*, OTP floor + secure-element counter model *(R2-11)*, key-slot binding, vault zeroize readback *(R2-15)*, re-key latch, firmware-HAL node store driver *(R2-6)* | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion latches and REKEY is refused without a custody ceremony; wear arithmetic over 64 pages recorded | H0 |
+| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over a page/wear decorator on the 8 KiB `SimNvm` *(R2-2)*, shared arena with per-key quotas *(R2-1)*, OTP floor + secure-element counter model *(R2-11)*, key-slot binding, vault zeroize readback *(R2-15)*, re-key latch, firmware-HAL node store driver *(R2-6)* | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion latches and REKEY is refused without a custody ceremony; wear arithmetic for both arena profiles recorded | H0 |
 | H2 SSE RTL | CSR + comparator + counter interface + zeroize + FI countermeasures in SystemVerilog; Verilator harness | PQVerify checkpoint traces match golden for every register sequence; comparator fault injection latches, never signs; access control on every register is checked; FI analysis and simulation evidence recorded (silicon evaluation is a later, hardware-blocked gate *(R2-8)*) | H1 |
 | H3 Keccak datapath | Keccak-f[1600] + sponge RTL | Bit-exact against `pqcore-hash` golden vectors (`KERNEL_SPEC.md:43-52`) | H2 |
 | H4 SHA-256 + NTT | SHA-256 compression, NTT/INTT | Bit-exact against PQCore portable kernels; ML-KEM/ML-DSA differential tests | H3 |
@@ -577,9 +579,16 @@ authentication scheme are marked **owner sign-off required** (procurement).
   key provisioned in OTP, using an HMAC challenge-response - not a certificate.
   Every response is MACed over `value || session nonce`, so a fake SE cannot
   replay a lower counter.
-- **Command set:** `AUTH_INIT`, `AUTH_FINISH`, `COUNTER_READ`,
-  `COUNTER_ADVANCE_TO`, `SE_ATTEST` (optional), `SE_STATUS`. No reset, no
+- **Command set:** `AUTH_INIT`, `AUTH_FINISH`,
+  `COUNTER_READ(domain)`, `COUNTER_ADVANCE_TO(domain, value)`, `SE_ATTEST`
+  (optional), `SE_STATUS`. The domain parameter is required by the
+  crypto-agility resolution (one counter range per domain). No reset, no
   decrement. Details are in `KEY_MANAGEMENT.md` §12.7.
+- **Per-domain counters:** the SE must keep a counter per active domain (or at
+  least a monotonic per-domain range). A single global counter shared by
+  domains is insufficient, because advancing one domain would raise another's
+  floor. If the purchased part has only one counter, that is a design
+  limitation to record before procurement.
 - **Failure policy:** any timeout, CRC or MAC error fails closed - no signing,
   latch, and the OTP floor remains only a backstop. The SE is never optional
   once a key is in service.
@@ -623,14 +632,14 @@ arithmetic is in `STATEFUL_TREE_STORAGE.md` §10.1.
 
 ### 10.4 OTP budget at provisioning
 
-Provisioning computes `bits = ceil(2^h / block)` per key, refuses a key above
-256 B, and refuses the device if the sum with the 144-byte non-floor usage
-exceeds the 2,048-byte window. At most seven OTP-floored stateful keys are
-allowed (follow-up, 2026-12-23; 1,936 B with non-floor data), and one `otp_map`
-module owns the allocation (resolution 8). An eighth key needs the OTP window
-grown to at least 2,192 B - a hardware decision. The values are written to
-`STS_FLOOR_BLOCK` and the provisioning record before any OTP burn. Worked
-example: `STATEFUL_TREE_STORAGE.md` §10.2.
+OTP is allocated **per security domain**, never per key (crypto-agility
+resolution, 2026-12-23). The layout is root/helper 512 B, a domain-floor table
+of 8 × 64 B = 512 B and a 1,024-byte reserved pool. A domain entry is a 16-byte
+header (version, id, block, flags, SE counter base/count) plus a 384-bit floor.
+Four domains use 256 B of the table, eight use 512 B, and the pool can host 16
+more entries (24 domains). One `otp_map` module owns the allocation (resolution
+8). `STS_FLOOR_BLOCK` and `STS_DOMAIN_SELECT` expose the selected domain's
+values. Details: `STATEFUL_TREE_STORAGE.md` §10.2, §11.
 
 ## 11. Engineering resolutions (2026-12-23, owner may override)
 
@@ -644,10 +653,14 @@ example: `STATEFUL_TREE_STORAGE.md` §10.2.
 | 6 | PUF `R`/`B` measured per device at provisioning and stored in OTP | The SE/PUF driver reads the parameters; no fixed default |
 | 7 | Wear counters in the SSE; firmware reads and reports | `STS_WEAR_USED`/`STS_WEAR_QUOTA` added at 0x0D8/0x0DC |
 | 8 | One `otp_map` module owns the OTP allocation; PQFoundry provisions it; terminal exhausted record kept for audit, secrets erased | §10.4 updated |
-| 9 | At most seven OTP-floored stateful keys; block sizes chosen to fit 256 B each (e.g. 16,384 at h=25); seven keys + 144 B in 1,936 B | §10.4 updated |
+| 9 | At most seven OTP-floored stateful keys (superseded by the crypto-agility resolution: OTP is per domain, unlimited keys per domain) | §10.4 updated |
 | 10 | BDS charging `U = 3` for every quota calculation | Constrained wear is `25.6M / 3 = 8.53M` signatures; extended `128M / 3 = 42.67M` |
 | F1 | Two arena profiles: constrained 256 pages, extended 1,280 pages (1,024 for one h=25 key + base) | Extended is 5 MiB of flash; constrained is 1 MiB. Extended recommended as product default when h=25 signing is required |
-| F2 | OTP floored-key cap raised to seven | 1,936 B of 2,048 B; an eighth key needs the OTP window at ≥ 2,192 B (hardware) |
+| F2 | OTP floored-key cap raised to seven - then superseded by per-domain OTP | The eighth-key problem disappears: keys consume no OTP |
+| F3 | OTP per security domain (boot, attestation, signing, recovery, reserved) | One floor and one SE counter range per domain; 512 B floor table, 1,024 B pool |
+| F4 | Re-key stays in the domain; no OTP allocation | The extended-profile re-key reuses the signing domain floor |
+| F5 | Algorithm agility in metadata, not hardware | Journal ids, vault blob reuse, PQCore registry as truth; a new algorithm needs no OTP/register change |
+| F6 | `STS_DOMAIN_SELECT`/`STS_DOMAIN_STATUS` replace per-key floors | `STS_FLOOR` shows the selected domain; fail closed on mismatch |
 
 What still needs owner sign-off: the SE part (procurement), the exact X25519
 implementation, the PUF measurement procedure, and the custody operational

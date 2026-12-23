@@ -135,6 +135,13 @@ Negative:
 - Secure element default: SPI, mutual authentication by HMAC challenge-response with a device-unique symmetric OTP key - not certificate-based; **owner sign-off required** (procurement) (resolution 4).
 - X25519 is implemented in the firmware transport layer by a vetted audited implementation outside the FIPS boundary; the accelerator/HAL does not host it (resolution 5).
 
+### Crypto-agility resolution (2026-12-23, owner may override)
+
+- New registers `STS_DOMAIN_SELECT` (0x0E0) and `STS_DOMAIN_STATUS` (0x0E4); `STS_FLOOR`/`STS_FLOOR_BLOCK` report the selected domain.
+- The vault is algorithm-agnostic: slots hold wrapped blobs and are reused after retirement.
+- Kernel traits and the PQCore registry are the algorithm truth; adding an algorithm needs no OTP or register-map change.
+- Domain switch is refused while a reservation is outstanding; mismatches and unavailable floors fail closed.
+
 ## Proposed resolutions (needs owner sign-off)
 
 - `KEY_VAULT_ZEROIZE_STATUS` at key-vault `0x014` with a per-slot empty bitmap,

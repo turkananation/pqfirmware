@@ -274,7 +274,7 @@ design only. "Not specified" means the source does not define the mechanism.
 | K2 | Firmware verification key | Boot trust anchor | Public LMS/HSS/ML-DSA key | OTP digest + image | Build/signing ceremony | Per image | Public | n/a | `ImageVerifier` (`src/boot/image_verifier.cpp`) | I (test vector embedded, `POST_BOOT_IMPLEMENTATION.md:18-93`) |
 | K3 | State-journal MAC key | Authenticate journal, device-bound | HMAC-SHA-256 key | Key slot | Provisioning | Device/key | **No** | Tamper/reset | `NvmJournal::mac_slot` (`src/crypto/nvm_journal.cpp:54-73`) | P (test MAC today, `POST_BOOT_IMPLEMENTATION.md:162-169`) |
 | K4 | DRBG seed protection | Retired: DRBG state is never persisted | - | - | - | - | - | - | none | Retired *(locked R2-16)* |
-| K5 | Attestation key | Sign the measured-boot quote | **LMS/XMSS leaf (stateful, h=10)** *(R2-7, resolution 1)* | Vault + tree | Derived from root, certified by manufacturer chain *(locked 12)* | Per device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
+| K5 | Attestation key | Sign the measured-boot quote | **Domain-bound key; algorithm from metadata** (LMS/XMSS selected today, h=10) *(R2-7, resolution 1, agility)* | Vault + tree | Derived from root, certified by manufacturer chain *(locked 12)* | Per device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
 | K6 | Session/transport key | Protect/authenticate the command channel | Hybrid X25519 + ML-KEM secret | Vault | Ephemeral, bound to the device root *(locked 13, R2-12)* | Per transport session | **No** | Session close/reset | Transport | D (frames are CRC-only today, `POST_BOOT_IMPLEMENTATION.md:291-344`) |
 | K7 | Node-store MAC key | Authenticate external node pages | HMAC-SHA-256 | Key slot | Provisioning | Device | **No** | Tamper/reset | Node store (`STATEFUL_TREE_STORAGE.md` §5.6) | D |
 | K8 | Image signing key | Produce image signatures | LMS/HSS/ML-DSA private | Off-device (HSM) | Build ceremony | Per release | **No** | n/a | Build tooling | Not on device |
@@ -313,7 +313,7 @@ design only. "Not specified" means the source does not define the mechanism.
 
 ### 5.3 Consequence: stateful attestation key (locked R2-7)
 
-Choosing a stateful LMS/XMSS attestation key over stateless ML-DSA means:
+The attestation domain is fixed but its algorithm is metadata (crypto-agility resolution). With the currently selected stateful LMS/XMSS key: 
 
 - **Its own index journaling.** The attestation key consumes one one-time leaf
   per quote. It needs its own key id, a reserve-before-sign record, and a burn
@@ -414,8 +414,9 @@ reset (`FIRMWARE_REQUIREMENTS.md:294-295`). W-9..W-11 record locked decisions
 4. **W-4 No export.** There is no "unwrap to caller buffer" API. Unwrapping
    loads into a vault slot; the caller gets a handle.
 5. **W-5 Algorithm separation.** MAC keys are never used for encryption or
-   signing; signing keys are never used as MAC keys. The slot's `algorithm`
-   field records the purpose and lookup refuses a mismatched use.
+   signing; signing keys are never used as MAC keys. The wrapped blob records
+   the purpose and algorithm; a slot is not permanently bound to one algorithm
+   and may be reused after retirement (crypto-agility resolution).
 6. **W-6 Integrity before use.** A wrapped blob is MACed; a mismatch retires
    the slot and latches, never falls back to another key.
 7. **W-7 No secrets in shared memory.** The shared-I/O window "No secrets may
@@ -824,14 +825,15 @@ required** (procurement).
 | --- | --- | --- | --- |
 | `AUTH_INIT` | host nonce (16 B) | SE nonce (16 B) | opens a session |
 | `AUTH_FINISH` | MAC over the transcript | ok + session id | mutual authentication; failure is fatal |
-| `COUNTER_READ` | - | u64 value + MAC | MAC covers value and session |
-| `COUNTER_ADVANCE_TO` | u64 target | new value + MAC | refuse target < current; refuse target > current + plausibility window |
+| `COUNTER_READ(domain)` | domain id | u64 value + MAC | MAC covers domain, value and session |
+| `COUNTER_ADVANCE_TO(domain, target)` | domain id, u64 target | new value + MAC | refuse target < current; refuse target > current + plausibility window |
 | `SE_ATTEST` | nonce | signed {SE id, counter, health, wear} | optional; needs an SE identity key |
 | `SE_STATUS` | - | health, wear, version | |
 
-There is **no reset and no decrement command**. Failure behavior: any timeout,
-CRC error or MAC mismatch fails closed (no signing, latch), and the firmware
-never accepts an unauthenticated counter value. The SE identity must be
+The SE keeps one counter range per domain; a single global counter is
+insufficient. There is **no reset and no decrement command**. Failure behavior:
+any timeout, CRC error or MAC mismatch fails closed (no signing, latch), and
+the firmware never accepts an unauthenticated counter value. The SE identity must be
 authenticated by the SoC, otherwise a fake SE can replay a lower counter.
 
 ## 13. Engineering resolutions (2026-12-23, owner may override)
@@ -846,14 +848,35 @@ authenticated by the SoC, otherwise a fake SE can replay a lower counter.
 | 6 | PUF `R`/`B` measured per device at provisioning, stored in OTP | §12.1 updated |
 | 7 | Wear counters in the SSE; firmware reads and reports | No firmware-owned quota counters |
 | 8 | One `otp_map` module owns OTP; PQFoundry provisions it; terminal exhausted record kept, secrets erased | §5.3 retention clarified |
-| 9 | At most seven OTP-floored stateful keys; block sizes fit 256 B each; seven keys + 144 B = 1,936 B (an eighth needs a 2,192 B OTP window) | OTP budget bounded |
+| 9 | At most seven OTP-floored stateful keys (superseded by per-domain OTP) | OTP is owned by domains, not keys |
 | 10 | BDS charging `U = 3` | Wear arithmetic unchanged in total |
 
 Still needing owner sign-off: the secure-element part, the exact X25519
 implementation, the PUF measurement procedure and the custody operational
 details.
 
-## 14. Non-claims
+## 14. Crypto-agility resolution (2026-12-23, owner may override)
+
+| # | Resolution | Consequence here |
+| ---: | --- | --- |
+| 1 | OTP per security domain (boot, attestation, signing, recovery, reserved); one floor and one SE counter range per domain | The OTP map is a 512 B domain table + 512 B root/helper + 1,024 B pool |
+| 2 | Re-key stays in the domain; no new OTP allocation | The eighth-key problem disappears; the old key is verify-only |
+| 3 | Domain table + reserved pool; new domains claimed by burning an enable bit | 8 entries now, 16 more from the pool |
+| 4 | Algorithm agility in metadata; vault slots reused; PQCore registry is truth | A new algorithm needs firmware + a metadata id, not OTP or register changes |
+| 5 | SSE exposes `STS_DOMAIN_SELECT` + the selected domain's `STS_FLOOR` | No per-key floor registers; fail closed on domain mismatch |
+| 6 | Attestation is a domain, not a fixed algorithm | R2-7's LMS/XMSS choice becomes metadata; ML-DSA is possible where supported |
+| 7 | Hybrid session ids from metadata, no downgrade | X25519/ML-KEM ids bound in the transcript |
+
+Consequences:
+
+- **Key vault:** slots are reusable across algorithms after retirement; the
+  wrapped blob's purpose/algorithm/generation is authoritative.
+- **Attestation key:** the domain owns the floor and the certificate chain; the
+  algorithm can change by metadata, and a re-key re-issues the certificate.
+- **Hybrid session:** the algorithm ids are negotiated from metadata and the
+  transcript binds them; a missing half or unknown id is rejected.
+
+## 15. Non-claims
 
 No hardware has been tested; no PUF, OTP, tamper or side-channel behaviour has
 been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The
