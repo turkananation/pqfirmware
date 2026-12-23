@@ -31,6 +31,9 @@ Result<ServiceId> keygen_service(u8 kind) noexcept {
     case KeyKind::kSlhDsa128f:
       return ServiceId::kSlhDsaKeygen;
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return Error::kInvalidArgument;
   }
   return Error::kUnsupported;
@@ -51,6 +54,9 @@ Result<ServiceId> verify_service(u8 kind) noexcept {
     case KeyKind::kMlKem768:
     case KeyKind::kMlKem1024:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return Error::kInvalidArgument;
   }
   return Error::kUnsupported;
@@ -71,6 +77,9 @@ Result<ServiceId> sign_service(KeyKind kind) noexcept {
     case KeyKind::kMlKem768:
     case KeyKind::kMlKem1024:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return Error::kInvalidArgument;
   }
   return Error::kUnsupported;
@@ -89,6 +98,9 @@ Result<ServiceId> encaps_service(u8 kind) noexcept {
     case KeyKind::kMlDsa87:
     case KeyKind::kSlhDsa128f:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return Error::kInvalidArgument;
   }
   return Error::kUnsupported;
@@ -107,6 +119,9 @@ Result<ServiceId> decaps_service(KeyKind kind) noexcept {
     case KeyKind::kMlDsa87:
     case KeyKind::kSlhDsa128f:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return Error::kInvalidArgument;
   }
   return Error::kUnsupported;

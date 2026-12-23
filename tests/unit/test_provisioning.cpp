@@ -95,6 +95,9 @@ pqfw::hal::PufConfig puf_config(u32 noise) {
 struct Fixture {
   pqfw::bsp::SimOtp otp;
   KeySlotTable keys;
+  // The vault keeps secrets only in caller-supplied storage (the CSP region
+  // in production); metadata lives inside the vault object.
+  std::array<u8, KeyVault::kStorageBytes> vault_storage;
   KeyVault vault;
   TestHmac hmac;
   TestHash hash;
@@ -106,7 +109,9 @@ struct Fixture {
   Provisioning provisioning;
 
   Fixture()
-      : otp(), keys(), vault(keys), hmac(), hash(), puf(0x12345678U), se_store(),
+      : otp(), keys(), vault_storage(),
+        vault(keys, ByteSpan(vault_storage.data(), vault_storage.size())),
+        hmac(), hash(), puf(0x12345678U), se_store(),
         se(se_store, hmac), map(otp, 0U),
         lifecycle(otp, OtpMap::kReservedBase + 16U),
         provisioning(puf, otp, map, vault, hmac, hash, lifecycle) {}

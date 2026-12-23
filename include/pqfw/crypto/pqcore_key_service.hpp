@@ -64,18 +64,21 @@
 namespace pqfw {
 namespace crypto {
 
+// Wire-selectable kinds keep their protocol values (1-8): the command
+// protocol sends these numbers. Provisioning-internal kinds start at 0x80
+// and are never accepted from the wire.
 enum class KeyKind : u32 {
   kMlDsa65 = 1,
   kMlDsa87 = 2,
   kMlKem768 = 3,
-  kJournalMac = 4,
-  kKek = 5,
-  kAttestation = 6,
-  kSharedSecret = 7,
-  kMlDsa44 = 8,
-  kMlKem512 = 9,
-  kMlKem1024 = 10,
-  kSlhDsa128f = 11,
+  kSharedSecret = 4,
+  kMlDsa44 = 5,
+  kMlKem512 = 6,
+  kMlKem1024 = 7,
+  kSlhDsa128f = 8,
+  kJournalMac = 0x80,
+  kKek = 0x81,
+  kAttestation = 0x82,
 };
 
 // Public-data bytes associated with a key kind (0 when it has none).
@@ -96,6 +99,9 @@ constexpr usize public_key_bytes(KeyKind kind) noexcept {
     case KeyKind::kSlhDsa128f:
       return static_cast<usize>(abi::kPqcoreSlhdsa128fPublicKeyBytes);
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return 0U;
   }
   return 0U;
