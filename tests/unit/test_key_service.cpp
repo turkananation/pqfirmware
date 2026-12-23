@@ -480,7 +480,7 @@ void test_large_signatures_and_kem() {
              pqfw::abi::kPqcoreMldsa87SignatureBytes);
 
   // SLH-DSA-128f: a 17088-byte signature and verify request.
-  const std::array<u8, 1> kind_slh{11U};
+  const std::array<u8, 1> kind_slh{8U};
   harness.send(as_bytes(kind_slh.data(), kind_slh.size()),
                pqfw::app::kCommandKeygen, g_sequence++);
   PQFW_CHECK(harness.writer.last_length ==
@@ -621,10 +621,10 @@ void test_keygen_all_families() {
       {1U, pqfw::abi::kPqcoreMldsa65PublicKeyBytes},
       {2U, pqfw::abi::kPqcoreMldsa87PublicKeyBytes},
       {3U, pqfw::abi::kPqcoreMlkem768EncapsulationKeyBytes},
-      {8U, pqfw::abi::kPqcoreMldsa44PublicKeyBytes},
-      {9U, pqfw::abi::kPqcoreMlkem512EncapsulationKeyBytes},
-      {10U, pqfw::abi::kPqcoreMlkem1024EncapsulationKeyBytes},
-      {11U, pqfw::abi::kPqcoreSlhdsa128fPublicKeyBytes},
+      {5U, pqfw::abi::kPqcoreMldsa44PublicKeyBytes},
+      {6U, pqfw::abi::kPqcoreMlkem512EncapsulationKeyBytes},
+      {7U, pqfw::abi::kPqcoreMlkem1024EncapsulationKeyBytes},
+      {8U, pqfw::abi::kPqcoreSlhdsa128fPublicKeyBytes},
   };
   for (const Expected& expected : cases) {
     const std::array<u8, 1> kind{expected.kind};
@@ -638,7 +638,7 @@ void test_keygen_all_families() {
                  pqfw::app::kCommandKeyRelease, g_sequence++);
   }
   // A shared secret is not a keygen kind.
-  const std::array<u8, 1> shared{7U};
+  const std::array<u8, 1> shared{4U};
   const u32 responses_before = harness.session.responses();
   harness.send(as_bytes(shared.data(), shared.size()), pqfw::app::kCommandKeygen,
                g_sequence++);

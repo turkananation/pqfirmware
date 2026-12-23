@@ -105,10 +105,6 @@ constexpr usize public_key_bytes(KeyKind kind) noexcept {
     case KeyKind::kKek:
     case KeyKind::kAttestation:
       return 0U;
-    case KeyKind::kJournalMac:
-    case KeyKind::kKek:
-    case KeyKind::kAttestation:
-      return 0U;
   }
   return 0U;
 }
