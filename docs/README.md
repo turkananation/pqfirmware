@@ -68,6 +68,7 @@ CC or EUCC compliance result.
 | [adr/0005-monotonic-floor.md](adr/0005-monotonic-floor.md) | OTP block floor plus hardware monotonic counter as the anti-rollback floor |
 | [adr/0006-stateful-engine-and-accelerator.md](adr/0006-stateful-engine-and-accelerator.md) | The Stateful Signature Engine block and the shared accelerator bindings |
 | [adr/0007-key-hierarchy-and-wrapping.md](adr/0007-key-hierarchy-and-wrapping.md) | Root, KEK, wrapped keys, handle and zeroization rules |
+| [adr/0008-per-platform-stack-budget.md](adr/0008-per-platform-stack-budget.md) | Per-platform stack budget with a 64 KiB floor (amends 0002) |
 
 ## Deep design plans
 

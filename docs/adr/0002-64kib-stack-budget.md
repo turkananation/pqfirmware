@@ -1,6 +1,8 @@
 # ADR 0002: The normative stack budget is 64 KiB
 
-- Status: accepted (owner-locked in `docs/ROADMAP.md`, decision 1)
+- Status: accepted (owner-locked in `docs/ROADMAP.md`, decision 1); the
+  floor and enforcement remain, the single global constant is amended by
+  [ADR 0008](0008-per-platform-stack-budget.md) (2026-12-23)
 - Date: the roadmap records the plan as of 2026-12-22
 - Owners: repository owner
 

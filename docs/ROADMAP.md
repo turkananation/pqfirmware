@@ -16,7 +16,7 @@ owner decision and an update to this table; a phase cannot quietly relax one.
 
 | # | Area | Locked decision | Consequence |
 | ---: | --- | --- | --- |
-| 1 | Embedded stack | The normative worst-case stack budget is **64 KiB** (65,536 bytes) per supported operation. | Measured per-algorithm values stay as measured (ML-KEM worst case is <= 40 KiB); 40 KiB is a measurement, never the budget. Linker stack regions and budget checks use 64 KiB. |
+| 1 | Embedded stack | The normative worst-case stack budget is **64 KiB** (65,536 bytes) per supported operation. | Measured per-algorithm values stay as measured (ML-KEM worst case is <= 40 KiB); 40 KiB is a measurement, never the budget. Linker stack regions and budget checks use 64 KiB. **Amended 2026-12-23 (ADR 0008):** 64 KiB is the floor; a platform may declare a larger budget only with a documented RAM map. |
 | 2 | Entropy | **`pqcore-entropy` owns entropy.** | The platform supplies raw bytes through the callback. SP 800-90B startup and continuous health tests, SHAKE256 conditioning, and the fail-latched adapter stay in `pqcore-entropy`. Firmware implements no fallback RNG; a failing or stalled source halts key generation and hedged signing. |
 | 3 | FIPS boundary | **The cryptographic boundary is `pqcore-module` only, for now.** | Firmware, HAL, accelerator, and OTP are outside it and are never described as approved. Every firmware call enters through the C ABI and receives a service indicator. |
 | 4 | `unsafe` | **`unsafe` is allowed only in isolated SIMD backend crates.** | Every other Rust crate forbids it. Each SIMD backend documents and inventories its unsafe blocks and is differentially tested against the portable kernel. |
