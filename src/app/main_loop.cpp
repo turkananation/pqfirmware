@@ -8,7 +8,9 @@
 
 #include <array>
 
+#include "pqfw/abi/pqcore_ffi.hpp"
 #include "pqfw/boot/boot_chain.hpp"
+#include "pqfw/boot/signed_image.hpp"
 #include "pqfw/core/static_asserts.hpp"
 #include "pqfw/core/types.hpp"
 #include "pqfw/core/zeroize.hpp"
@@ -19,6 +21,10 @@
 #include "pqfw/fips/fsm.hpp"
 #include "pqfw/fips/self_test_schedule.hpp"
 #include "pqfw/fips/zeroize_controller.hpp"
+#include "pqfw/crypto/drbg_manager.hpp"
+#include "pqfw/crypto/entropy_manager.hpp"
+#include "pqfw/fault/trap_router.hpp"
+#include "pqfw/hal/i_entropy.hpp"
 
 namespace pqfw {
 namespace app {
@@ -200,6 +206,97 @@ extern "C" int pqfw_app_main() {
   const pqfw::Result<pqfw::u32> session = pqfw::app::run_session();
   if (session.is_err()) {
     return static_cast<int>(session.error());
+  }
+  return 0;
+}
+
+// Secure-boot verification entry for the qemu RV32 BSP. The BSP owns the
+// engine table (a partial table bound to the no_std PQCore shim, or an
+// all-null table) and the embedded test image; this app-layer function owns
+// the policy. Returns 0 only when the image hash and signature verify.
+extern "C" int pqfw_app_verify_image(const pqfw::abi::PqcoreEngineApi* api,
+                                    const pqfw::u8* image,
+                                    pqfw::u32 image_len,
+                                    const pqfw::u8* public_key,
+                                    pqfw::u32 public_key_len,
+                                    pqfw::u32 expected_sku_mask) {
+  if (api == nullptr || image == nullptr || public_key == nullptr) {
+    return static_cast<int>(pqfw::Error::kInvalidArgument);
+  }
+  const pqfw::Result<pqfw::boot::VerifiedImage> verified =
+      pqfw::boot::verify_signed_image(
+          *api, 0U, pqfw::ConstByteSpan(image, image_len),
+          pqfw::ConstByteSpan(public_key, public_key_len), expected_sku_mask);
+  if (verified.is_err()) {
+    return static_cast<int>(verified.error());
+  }
+  return 0;
+}
+
+// Architecture trap policy entry for the qemu RV32 BSP. The BSP owns the trap
+// vector, CSRs and timer; this classifies the cause and routes faults through
+// the real FaultHandler. Returns 0 timer tick, 1 service call, 2 fault routed
+// and recovered for bring-up, -1 otherwise.
+extern "C" int pqfw_app_trap_dispatch(pqfw::u32 mcause) {
+  const bool is_interrupt = (mcause & 0x80000000U) != 0U;
+  const pqfw::u32 cause = mcause & 0x7FFFFFFFU;
+  const pqfw::fault::TrapDecision decision =
+      pqfw::fault::decide_trap(is_interrupt, cause);
+  switch (decision.disposition) {
+    case pqfw::fault::TrapDisposition::kTimerTick:
+      return 0;
+    case pqfw::fault::TrapDisposition::kServiceCall:
+      return 1;
+    case pqfw::fault::TrapDisposition::kFault:
+      break;
+    default:
+      return -1;
+  }
+
+  class CountingResponder final : public pqfw::fault::IFaultResponder {
+   public:
+    void request_zeroize() noexcept override { ++zeroize_requests; }
+    void request_reset() noexcept override { ++reset_requests; }
+    pqfw::u32 zeroize_requests = 0U;
+    pqfw::u32 reset_requests = 0U;
+  };
+
+  CountingResponder responder;
+  pqfw::fault::FaultHandler handler(responder);
+  pqfw::fault::CfiTokenGuard token(pqfw::fault::kFaultCfiInitial);
+  token.step(pqfw::fault::kFaultCfiStepDispatch);
+  token.step(pqfw::fault::kFaultCfiStepLatch);
+  const pqfw::fault::FaultAction action =
+      handler.handle(decision.code, token.token());
+  if (action != pqfw::fault::FaultAction::kZeroizeAndReset) {
+    return -1;
+  }
+  // Bring-up: the responder counts instead of resetting, so the latch is
+  // cleared after the (simulated) zeroization to let the self-test continue.
+  const pqfw::Result<void> cleared = handler.clear(true);
+  return cleared.is_ok() ? 2 : -1;
+}
+
+// Entropy policy entry for the qemu RV32 BSP: the BSP supplies raw bytes, the
+// firmware declares the source and drives the DRBG through the module.
+extern "C" int pqfw_app_entropy_check(
+    const pqfw::abi::PqcoreEngineApi* api, pqfw::hal::IEntropy* source) {
+  if (api == nullptr || source == nullptr) {
+    return static_cast<int>(pqfw::Error::kInvalidArgument);
+  }
+  pqfw::crypto::EntropyManager entropy(*source);
+  std::array<pqfw::u8, 32U> raw{};
+  if (entropy.fill(pqfw::ByteSpan(raw.data(), raw.size())).is_err()) {
+    return static_cast<int>(pqfw::Error::kEntropyFailure);
+  }
+  const pqfw::crypto::EntropySourceDeclaration declaration{
+      pqfw::abi::kPqcoreEntropyClassTestMock, 256U};
+  pqfw::crypto::DrbgManager drbg(*source, *api, 0U, declaration);
+  if (drbg.initialize().error() != pqfw::Error::kNotInitialized) {
+    return static_cast<int>(pqfw::Error::kPolicyDenied);
+  }
+  if (!drbg.is_latched()) {
+    return static_cast<int>(pqfw::Error::kFaultLatched);
   }
   return 0;
 }

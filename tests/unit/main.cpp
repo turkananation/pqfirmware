@@ -52,8 +52,18 @@ void test_mmio_fault_inject_policy();
 void test_mmio_doorbell_notifications();
 // crypto
 void test_entropy_manager_boundary();
+void test_drbg_fail_closed();
+void test_drbg_reseed_policy();
+void test_qemu_test_entropy_source();
 void test_lms_state_store_paths();
 void test_key_slot_table();
+void test_nvm_journal_reserve_commit();
+void test_nvm_journal_reservation_burn();
+void test_nvm_journal_torn_slot_recovery();
+void test_nvm_journal_power_loss_matrix();
+void test_nvm_journal_otp_floor();
+void test_nvm_journal_key_slot_binding();
+void test_nvm_journal_lms_store_coexistence();
 void test_cast_and_pct_runners();
 // fault injection
 void test_fi_fsm_bitflip();
@@ -64,6 +74,10 @@ void test_pqcore_binding_fail_closed();
 void test_pqcore_image_boot();
 void test_pqcore_pct_and_cast();
 void test_pqcore_lms_routing();
+// rv32 secure boot vector
+void test_rv32_signed_image_vector();
+// trap classification
+void test_trap_router();
 
 int main() {
   test_types_checked_math();
@@ -115,8 +129,18 @@ int main() {
   test_mmio_doorbell_notifications();
 
   test_entropy_manager_boundary();
+  test_drbg_fail_closed();
+  test_drbg_reseed_policy();
+  test_qemu_test_entropy_source();
   test_lms_state_store_paths();
   test_key_slot_table();
+  test_nvm_journal_reserve_commit();
+  test_nvm_journal_reservation_burn();
+  test_nvm_journal_torn_slot_recovery();
+  test_nvm_journal_power_loss_matrix();
+  test_nvm_journal_otp_floor();
+  test_nvm_journal_key_slot_binding();
+  test_nvm_journal_lms_store_coexistence();
   test_cast_and_pct_runners();
 
   test_fi_fsm_bitflip();
@@ -127,6 +151,10 @@ int main() {
   test_pqcore_image_boot();
   test_pqcore_pct_and_cast();
   test_pqcore_lms_routing();
+
+  test_rv32_signed_image_vector();
+
+  test_trap_router();
 
   std::printf("pqfw layered host tests: %u checks, %u failures\n",
               pqfw::test::checks, pqfw::test::failures);

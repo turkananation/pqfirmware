@@ -218,6 +218,8 @@ struct PqcoreEngineApi {
 
 static_assert(sizeof(PqcoreError) == 8U, "pqcore error must be 8 bytes");
 static_assert(sizeof(PqcoreServiceOutput) == 8U, "service output must be 8 bytes");
+// The buffer descriptors follow the target pointer width (repr(C) in Rust).
+#if UINTPTR_MAX > 0xFFFFFFFFU
 static_assert(sizeof(PqcoreBuffer) == 16U, "buffer descriptor must be 16 bytes");
 static_assert(sizeof(PqcoreConstBuffer) == 16U,
               "const buffer descriptor must be 16 bytes");
@@ -228,6 +230,18 @@ static_assert(offsetof(PqcoreConstBuffer, data) == 0U, "const buffer data offset
 static_assert(offsetof(PqcoreConstBuffer, len) == 8U, "const buffer len offset");
 static_assert(offsetof(PqcoreConstBuffer, reserved) == 12U,
               "const buffer reserved offset");
+#else
+static_assert(sizeof(PqcoreBuffer) == 12U, "32-bit buffer descriptor must be 12 bytes");
+static_assert(sizeof(PqcoreConstBuffer) == 12U,
+              "32-bit const buffer descriptor must be 12 bytes");
+static_assert(offsetof(PqcoreBuffer, data) == 0U, "buffer data offset");
+static_assert(offsetof(PqcoreBuffer, len) == 4U, "32-bit buffer len offset");
+static_assert(offsetof(PqcoreBuffer, reserved) == 8U, "32-bit buffer reserved offset");
+static_assert(offsetof(PqcoreConstBuffer, data) == 0U, "const buffer data offset");
+static_assert(offsetof(PqcoreConstBuffer, len) == 4U, "32-bit const buffer len offset");
+static_assert(offsetof(PqcoreConstBuffer, reserved) == 8U,
+              "32-bit const buffer reserved offset");
+#endif
 
 #if defined(PQFW_ABI_HAVE_PQCORE)
 static_assert(kPqcoreOk == PQCORE_OK, "PQCORE_OK drift");

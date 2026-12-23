@@ -1,0 +1,32 @@
+# Minimal no_std PQCore binding for the freestanding RV32 boot image.
+#
+# The full pqcore C ABI (pqcore-ffi) depends on the std platform and cannot be
+# linked into a -nostdlib RV32 image. This shim links only the portable
+# pqcore-hash and pqcore-mldsa crates (plus their no_std dependencies) and
+# exposes exactly two C entry points: SHA3-256 and ML-DSA-65 verify.
+#
+# It is a firmware build-integration artifact: it lives here because pqfirmware
+# owns the RV32 image, and it consumes ../pqcore by path without modifying it.
+
+[package]
+name = "pqcore-rv32-shim"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "pqcore_rv32_shim"
+crate-type = ["staticlib"]
+
+[dependencies]
+pqcore-hash = { path = "../../../pqcore/crates/core/pqcore-hash" }
+pqcore-mldsa = { path = "../../../pqcore/crates/algos/pqcore-mldsa" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+
+# Standalone workspace: this crate is not a member of the pqcore workspace.
+[workspace]

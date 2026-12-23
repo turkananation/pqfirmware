@@ -38,6 +38,9 @@ PQCORE_TEST_BINARY := $(BUILD)/pqfw_tests_pqcore
 
 FW_ELF := $(BUILD)/pqfw_firmware_sim.elf
 FW_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/sim_host/startup.cpp bsp/sim_host/freestanding_support.cpp
@@ -53,18 +56,28 @@ FW_FLAGS := $(COMMON_FLAGS) -ffreestanding -fno-stack-protector -fno-pie \
 # addressing, so startup does not need to initialize gp.
 RISCV_CXX ?= riscv64-unknown-elf-g++
 RISCV_QEMU ?= qemu-system-riscv32
-RISCV_ARCH := -march=rv32imac -mabi=ilp32 -msmall-data-limit=0
+RISCV_ARCH := -march=rv32imac_zicsr -mabi=ilp32 -msmall-data-limit=0
 RV32_BUILD := $(BUILD)/rv32
 RV32_ELF := $(RV32_BUILD)/pqfw_firmware_rv32.elf
+# no_std PQCore shim (SHA3-256 + ML-DSA-65 verify) for the freestanding image.
+# Built by cargo from rust/pqcore_rv32_shim against ../pqcore path crates.
+RV32_PQCORE_DIR := rust/pqcore_rv32_shim
+RV32_PQCORE_CARGO_DIR := $(abspath $(RV32_BUILD)/cargo)
+RV32_PQCORE_LIB := $(RV32_PQCORE_CARGO_DIR)/riscv32imac-unknown-none-elf/release/libpqcore_rv32_shim.a
 RV32_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/qemu_riscv32/startup.cpp bsp/qemu_riscv32/boot.cpp \
+	bsp/qemu_riscv32/pqcore_rv32_engine.cpp bsp/qemu_riscv32/traps.cpp \
 	bsp/qemu_riscv32/uart16550.cpp bsp/sim_host/freestanding_support.cpp
 RV32_OBJECTS := $(patsubst %.cpp,$(RV32_BUILD)/%.o,$(RV32_SOURCES))
 RV32_FLAGS := $(COMMON_FLAGS) $(RISCV_ARCH) -ffreestanding -fno-stack-protector \
 	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
-	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
+	-DPQFW_HAVE_PQCORE_RV32 -Ibsp -nostdlib \
 	-isystem bsp/qemu_riscv32/freestanding
 
 # RV64GC bare-metal target for qemu-system-riscv64 `virt`. It reuses the RV32
@@ -78,6 +91,9 @@ RISCV64_ARCH := -march=rv64gc -mabi=lp64d -mcmodel=medany -msmall-data-limit=0
 RV64_BUILD := $(BUILD)/rv64
 RV64_ELF := $(RV64_BUILD)/pqfw_firmware_rv64.elf
 RV64_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/qemu_riscv64/startup.cpp bsp/qemu_riscv64/boot.cpp \
@@ -115,6 +131,9 @@ ARM_ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ARM_BUILD := $(BUILD)/arm
 ARM_ELF := $(ARM_BUILD)/pqfw_firmware_cortexm3.elf
 ARM_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/qemu_arm_mps2/startup.cpp bsp/qemu_arm_mps2/boot.cpp \
@@ -193,10 +212,15 @@ $(RV32_BUILD)/%.o: %.cpp $(HEADERS)
 	mkdir -p $(dir $@)
 	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -c $< -o $@
 
-$(RV32_ELF): $(RV32_OBJECTS) linker/qemu_riscv32.ld
+$(RV32_PQCORE_LIB): $(shell find $(RV32_PQCORE_DIR)/src -name '*.rs') $(RV32_PQCORE_DIR)/Cargo.toml
+	cd $(RV32_PQCORE_DIR) && CARGO_TARGET_DIR=$(RV32_PQCORE_CARGO_DIR) \
+		cargo build --release --target riscv32imac-unknown-none-elf --locked
+
+$(RV32_ELF): $(RV32_OBJECTS) $(RV32_PQCORE_LIB) linker/qemu_riscv32.ld
 	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -T linker/qemu_riscv32.ld \
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
-		-Wl,-Map=$(RV32_BUILD)/pqfw_firmware_rv32.map $(RV32_OBJECTS) -o $@
+		-Wl,-Map=$(RV32_BUILD)/pqfw_firmware_rv32.map $(RV32_OBJECTS) \
+		$(RV32_PQCORE_LIB) -o $@
 
 # RV64GC image: freestanding RV64 startup + shared app, qemu `virt` layout.
 firmware-riscv64: $(RV64_ELF)

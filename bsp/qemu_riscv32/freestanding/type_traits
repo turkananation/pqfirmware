@@ -71,6 +71,9 @@ template <typename T>
 struct is_trivially_copyable
     : integral_constant<__is_trivially_copyable(T)> {};
 
+template <typename From, typename To>
+struct is_convertible : integral_constant<__is_convertible(From, To)> {};
+
 template <bool B, typename T = void>
 struct enable_if {};
 template <typename T>

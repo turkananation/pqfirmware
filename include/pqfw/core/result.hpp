@@ -93,7 +93,8 @@ constexpr const char* error_name(Error error) noexcept {
 template <typename T>
 class [[nodiscard]] Result {
  public:
-  constexpr Result(T value) noexcept : value_(value), error_(Error::kNone), ok_(true) {}
+  constexpr Result(T value) noexcept
+      : value_(static_cast<T&&>(value)), error_(Error::kNone), ok_(true) {}
   constexpr Result(Error error) noexcept : value_{}, error_(error), ok_(false) {}
 
   constexpr bool is_ok() const noexcept { return ok_; }
