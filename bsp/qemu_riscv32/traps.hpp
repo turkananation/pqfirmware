@@ -32,6 +32,10 @@ bool run_trap_self_test(Uart16550& uart) noexcept;
 
 [[nodiscard]] TrapStats trap_stats() noexcept;
 
+// CLINT mtime in ticks (10 MHz timebase on qemu `virt`). Used by the UART
+// command pump for its bounded idle timeout.
+[[nodiscard]] u64 time_ticks() noexcept;
+
 // Windowed kick: accepted only inside [min, max] ticks since the last
 // accepted kick. Returns whether the kick was accepted.
 bool watchdog_kick() noexcept;

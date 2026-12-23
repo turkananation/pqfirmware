@@ -21,6 +21,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pqcore-hash = { path = "../../../pqcore/crates/core/pqcore-hash" }
+pqcore-lms = { path = "../../../pqcore/crates/algos/pqcore-lms" }
 pqcore-mldsa = { path = "../../../pqcore/crates/algos/pqcore-mldsa" }
 
 [profile.release]

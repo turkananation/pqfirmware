@@ -1,0 +1,29 @@
+# Host-only generator for the RV32 LMS/HSS signed-boot test vector.
+#
+# This tool never runs on the device and is never linked into firmware. It uses
+# pqcore-lms (a no_std crate) from the host to build a test-only LMS/HSS key,
+# sign one deterministic boot image and emit a C++ header containing only
+# public data: the LMS/HSS public key, the signed image and the detached
+# signature. The test keys and seeds below are throwaway values; no secret is
+# written to the generated header.
+#
+# Usage (from rust/pqcore_boot_vector_gen):
+#   cargo run --release > ../../bsp/qemu_riscv32/signed_test_image_lms.hpp
+
+[package]
+name = "pqcore-boot-vector-gen"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+pqcore-hash = { path = "../../../pqcore/crates/core/pqcore-hash" }
+pqcore-lms = { path = "../../../pqcore/crates/algos/pqcore-lms" }
+pqcore-types = { path = "../../../pqcore/crates/core/pqcore-types" }
+
+# Standalone workspace: this crate is not a member of the pqcore workspace.
+[workspace]
+
+[profile.release]
+opt-level = 3

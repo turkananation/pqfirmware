@@ -174,6 +174,8 @@ TrapStats trap_stats() noexcept {
                    g_faults_routed};
 }
 
+u64 time_ticks() noexcept { return read_mtime(); }
+
 bool run_trap_self_test(Uart16550& uart) noexcept {
   write_mtvec(reinterpret_cast<uptr>(&pqfw_trap_entry));
   arm_timer(kTimerIntervalTicks);

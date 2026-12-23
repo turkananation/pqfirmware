@@ -76,6 +76,21 @@ void test_pqcore_pct_and_cast();
 void test_pqcore_lms_routing();
 // rv32 secure boot vector
 void test_rv32_signed_image_vector();
+// attestation quote
+void test_attestation_quote();
+void test_attestation_real_mldsa();
+// A/B update
+void test_ab_update_basic();
+void test_ab_update_recovery_and_trials();
+void test_ab_update_power_loss_matrix();
+// framed transport
+void test_frame_stream_decoding();
+void test_command_session_dispatch();
+void test_command_session_fail_closed();
+// device lifecycle
+void test_lifecycle_forward_only();
+void test_lifecycle_damaged_and_policy();
+void test_lifecycle_production_lock();
 // trap classification
 void test_trap_router();
 
@@ -153,6 +168,21 @@ int main() {
   test_pqcore_lms_routing();
 
   test_rv32_signed_image_vector();
+
+  test_attestation_quote();
+  test_attestation_real_mldsa();
+
+  test_ab_update_basic();
+  test_ab_update_recovery_and_trials();
+  test_ab_update_power_loss_matrix();
+
+  test_frame_stream_decoding();
+  test_command_session_dispatch();
+  test_command_session_fail_closed();
+
+  test_lifecycle_forward_only();
+  test_lifecycle_damaged_and_policy();
+  test_lifecycle_production_lock();
 
   test_trap_router();
 

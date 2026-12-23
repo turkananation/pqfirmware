@@ -6,6 +6,11 @@
 // startup.cpp onto the SiFive test finisher: 0 is a pass, anything else is the
 // pqfw Error value that failed.
 //
+// The RV32 secure-boot signature is LMS (and the HSS path is exercised too):
+// both are hash-based and fit the normative 64 KiB stack. ML-DSA-65 verify
+// needs about 116 KiB and remains the signature for larger platforms; its
+// vector and host test are kept in signed_test_image.hpp.
+//
 // This proves a real bare-metal RV32 secure-boot code path. qemu is not the
 // device: no timing, power, tamper or accelerator behaviour is exercised.
 
@@ -15,9 +20,10 @@
 #include "pqfw/abi/pqcore_ffi.hpp"
 #include "pqfw/config.hpp"
 #include "pqfw/core/result.hpp"
+#include "qemu_riscv32/lms_test_signer.hpp"
 #include "qemu_riscv32/pqcore_rv32_engine.hpp"
 #include "qemu_riscv32/qemu_test_entropy.hpp"
-#include "qemu_riscv32/signed_test_image.hpp"
+#include "qemu_riscv32/signed_test_image_lms.hpp"
 #include "qemu_riscv32/traps.hpp"
 #include "qemu_riscv32/uart16550.hpp"
 
@@ -30,6 +36,24 @@ extern "C" int pqfw_app_verify_image(const pqfw::abi::PqcoreEngineApi* api,
                                     const pqfw::u8* public_key,
                                     pqfw::u32 public_key_len,
                                     pqfw::u32 expected_sku_mask);
+// App-layer framed command session. The BSP owns the UART and the signer key;
+// the app owns framing, dispatch and the quote policy. Signature of the sign
+// hook: (context, message, message_len, signature_out, capacity) -> written
+// or a negative error.
+using TransportWriteFn = void (*)(void* context, const pqfw::u8* data,
+                                  pqfw::u32 length) noexcept;
+using TransportSignFn = pqfw::i32 (*)(void* context, const pqfw::u8* message,
+                                     pqfw::u32 message_length,
+                                     pqfw::u8* signature_out,
+                                     pqfw::u32 signature_capacity) noexcept;
+extern "C" int pqfw_app_transport_init(
+    const pqfw::abi::PqcoreEngineApi* engine, pqfw::abi::PqcoreModule module,
+    TransportWriteFn write, void* write_context, TransportSignFn sign,
+    void* sign_context, const pqfw::u8* measured_image,
+    pqfw::u32 measured_length, pqfw::u32 image_svn);
+extern "C" void pqfw_app_transport_feed(const pqfw::u8* data,
+                                       pqfw::u32 length);
+extern "C" pqfw::u32 pqfw_app_transport_responses();
 
 namespace {
 
@@ -69,25 +93,143 @@ pqfw::u32 stack_used_bytes(pqfw::uptr painted_from) noexcept {
   return static_cast<pqfw::u32>(_estack - limit);
 }
 
-int verify_embedded_image(const pqfw::abi::PqcoreEngineApi& api) {
-  return pqfw_app_verify_image(
-      &api, pqfw::bsp::kRv32SignedImage.data(),
-      static_cast<pqfw::u32>(pqfw::bsp::kRv32SignedImage.size()),
-      pqfw::bsp::kRv32TestPublicKey.data(),
-      static_cast<pqfw::u32>(pqfw::bsp::kRv32TestPublicKey.size()),
-      pqfw::bsp::kRv32SignedImageSku);
+int verify_image(const pqfw::abi::PqcoreEngineApi& api, const pqfw::u8* image,
+                 pqfw::u32 image_len, const pqfw::u8* public_key,
+                 pqfw::u32 public_key_len, pqfw::u32 sku) {
+  return pqfw_app_verify_image(&api, image, image_len, public_key,
+                               public_key_len, sku);
+}
+
+int verify_lms_image(const pqfw::abi::PqcoreEngineApi& api) {
+  return verify_image(api, pqfw::bsp::kRv32LmsSignedImage.data(),
+                      static_cast<pqfw::u32>(pqfw::bsp::kRv32LmsSignedImage.size()),
+                      pqfw::bsp::kRv32LmsTestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32LmsTestPublicKey.size()),
+                      pqfw::bsp::kRv32LmsSignedImageSku);
+}
+
+int verify_hss_image(const pqfw::abi::PqcoreEngineApi& api) {
+  return verify_image(api, pqfw::bsp::kRv32HssSignedImage.data(),
+                      static_cast<pqfw::u32>(pqfw::bsp::kRv32HssSignedImage.size()),
+                      pqfw::bsp::kRv32HssTestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32HssTestPublicKey.size()),
+                      pqfw::bsp::kRv32HssSignedImageSku);
 }
 
 // A one-byte payload corruption must be rejected by the SHA3-256 comparison.
-int verify_tampered_image(const pqfw::abi::PqcoreEngineApi& api) {
-  std::array<pqfw::u8, pqfw::bsp::kRv32SignedImage.size()> tampered =
-      pqfw::bsp::kRv32SignedImage;
+int verify_tampered_lms_image(const pqfw::abi::PqcoreEngineApi& api) {
+  std::array<pqfw::u8, pqfw::bsp::kRv32LmsSignedImage.size()> tampered =
+      pqfw::bsp::kRv32LmsSignedImage;
   tampered[pqfw::kImageHeaderBytes] ^= 0xFFU;
-  return pqfw_app_verify_image(
-      &api, tampered.data(), static_cast<pqfw::u32>(tampered.size()),
-      pqfw::bsp::kRv32TestPublicKey.data(),
-      static_cast<pqfw::u32>(pqfw::bsp::kRv32TestPublicKey.size()),
-      pqfw::bsp::kRv32SignedImageSku);
+  return verify_image(api, tampered.data(),
+                      static_cast<pqfw::u32>(tampered.size()),
+                      pqfw::bsp::kRv32LmsTestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32LmsTestPublicKey.size()),
+                      pqfw::bsp::kRv32LmsSignedImageSku);
+}
+
+// A one-byte signature corruption must be rejected by the LMS check itself.
+int verify_bad_lms_signature(const pqfw::abi::PqcoreEngineApi& api) {
+  std::array<pqfw::u8, pqfw::bsp::kRv32LmsSignedImage.size()> tampered =
+      pqfw::bsp::kRv32LmsSignedImage;
+  const pqfw::usize signed_bytes =
+      pqfw::kImageHeaderBytes + 64U;  // header + payload
+  tampered[signed_bytes + 8U] ^= 0xFFU;  // inside the detached signature
+  return verify_image(api, tampered.data(),
+                      static_cast<pqfw::u32>(tampered.size()),
+                      pqfw::bsp::kRv32LmsTestPublicKey.data(),
+                      static_cast<pqfw::u32>(
+                          pqfw::bsp::kRv32LmsTestPublicKey.size()),
+                      pqfw::bsp::kRv32LmsSignedImageSku);
+}
+
+// --- UART transport -------------------------------------------------------
+
+pqfw::u8 g_lms_public_key[pqfw::bsp::kLmsTestPublicKeyBytes];
+bool g_lms_public_key_ready = false;
+
+const pqfw::u8* lms_public_key() noexcept {
+  if (!g_lms_public_key_ready) {
+    g_lms_public_key_ready =
+        pqfw::bsp::lms_test_public_key(
+            pqfw::ByteSpan(g_lms_public_key, sizeof(g_lms_public_key)))
+            .is_ok();
+  }
+  return g_lms_public_key_ready ? g_lms_public_key : nullptr;
+}
+
+// Transport sign hook: sign the quote with the test LMS key, then verify it on
+// target with the very same LMS verification path secure boot uses. A bad
+// signature is reported as a failed command, never sent.
+pqfw::i32 transport_lms_sign(void* context, const pqfw::u8* message,
+                            pqfw::u32 message_length, pqfw::u8* signature_out,
+                            pqfw::u32 signature_capacity) noexcept {
+  const auto* api = static_cast<const pqfw::abi::PqcoreEngineApi*>(context);
+  if (api == nullptr || api->lms_verify == nullptr) {
+    return -1;
+  }
+  if (signature_capacity < pqfw::bsp::kLmsTestSignatureBytes) {
+    return -1;
+  }
+  const pqfw::Result<pqfw::u32> signed_length = pqfw::bsp::lms_test_sign(
+      pqfw::ConstByteSpan(message, message_length),
+      pqfw::ByteSpan(signature_out, pqfw::bsp::kLmsTestSignatureBytes));
+  if (signed_length.is_err()) {
+    return -1;
+  }
+  const pqfw::u8* public_key = lms_public_key();
+  if (public_key == nullptr) {
+    return -1;
+  }
+  pqfw::abi::PqcoreServiceOutput service{};
+  const pqfw::abi::PqcoreError error = api->lms_verify(
+      0U,
+      pqfw::abi::PqcoreConstBuffer{public_key,
+                                   pqfw::bsp::kLmsTestPublicKeyBytes, 0U},
+      pqfw::abi::PqcoreConstBuffer{message, message_length, 0U},
+      pqfw::abi::PqcoreConstBuffer{signature_out, signed_length.value(), 0U},
+      &service);
+  if (error.code != pqfw::abi::kPqcoreOk) {
+    return -2;
+  }
+  return static_cast<pqfw::i32>(signed_length.value());
+}
+
+void uart_transport_write(void* context, const pqfw::u8* data,
+                          pqfw::u32 length) noexcept {
+  static_cast<pqfw::bsp::Uart16550*>(context)->write_bytes(data, length);
+}
+
+// Pumps UART bytes into the command session until one response was written or
+// the idle timeout expires. Returns the number of received bytes.
+//
+// The caller prints a "listening" marker first: bytes that arrive before the
+// UART is initialized are discarded by the FIFO reset, so the host waits for
+// the marker and only then sends the request.
+pqfw::u32 pump_uart(pqfw::bsp::Uart16550& uart) noexcept {
+  // 1 second of CLINT ticks at the 10 MHz qemu timebase: the host sends the
+  // request right after the marker, so this only bounds an empty input.
+  constexpr pqfw::u64 kIdleTimeoutTicks = 10'000'000U;
+  const pqfw::u64 start = pqfw::bsp::time_ticks();
+  pqfw::u32 received = 0U;
+  while ((pqfw::bsp::time_ticks() - start) < kIdleTimeoutTicks) {
+    pqfw::u8 buffer[64];
+    pqfw::u32 available = 0U;
+    while (available < sizeof(buffer) && uart.read(buffer[available])) {
+      ++available;
+    }
+    if (available != 0U) {
+      pqfw_app_transport_feed(buffer, available);
+      received += available;
+      if (pqfw_app_transport_responses() != 0U) {
+        break;
+      }
+    }
+  }
+  return received;
 }
 
 }  // namespace
@@ -101,42 +243,86 @@ extern "C" int pqfw_boot_main() {
 
   const pqfw::abi::PqcoreEngineApi& engine = pqfw::bsp::rv32_engine_api();
 
-  // The SHA3-256 image hash is verified at boot; the ML-DSA-65 step is
-  // deliberately left unbound in this table. Measured evidence: full
-  // ML-DSA-65 verification of this same image completes on RV32 only with a
-  // 256 KiB stack (high-water 0x1D114 = 116 KiB), which exceeds the normative
-  // 64 KiB stack budget. The signature is therefore verified on the host-sim
-  // test suite, and this boot refuses to claim it.
-  pqfw::abi::PqcoreEngineApi hash_only = engine;
-  hash_only.mldsa65_verify = nullptr;
-
-  uart.write("secure boot: SHA3-256 image hash\n");
-  const int hash_result = verify_embedded_image(hash_only);
-  if (hash_result == static_cast<int>(pqfw::Error::kNotInitialized)) {
-    uart.write("secure boot: HASH PASS, ML-DSA-65 UNAVAILABLE (64 KiB stack)\n");
-  } else {
-    uart.write("secure boot: FAIL (hash) error=");
-    uart.write_hex(static_cast<pqfw::u32>(hash_result));
+  // RV32 secure boot: SHA3-256 payload hash + LMS signature. LMS verification
+  // is hash-based and stays far below the normative 64 KiB stack. ML-DSA-65
+  // verify is measured at 0x1D114 = 119,060 bytes (about 116 KiB) and is
+  // therefore reserved for platforms with a larger stack; it is not called
+  // here and this boot does not claim it.
+  uart.write("secure boot: SHA3-256 + LMS (RV32 stack budget)\n");
+  const int lms_result = verify_lms_image(engine);
+  if (lms_result != 0) {
+    uart.write("secure boot: FAIL (LMS) error=");
+    uart.write_hex(static_cast<pqfw::u32>(lms_result));
     uart.write("\n");
-    return hash_result;
+    return lms_result;
   }
+  uart.write("secure boot: PASS (SHA3-256 + LMS)\n");
+
+  // The HSS multi-level path is bound too and verifies its own signed image.
+  const int hss_result = verify_hss_image(engine);
+  if (hss_result != 0) {
+    uart.write("secure boot: FAIL (HSS) error=");
+    uart.write_hex(static_cast<pqfw::u32>(hss_result));
+    uart.write("\n");
+    return hss_result;
+  }
+  uart.write("secure boot: PASS (SHA3-256 + HSS)\n");
 
   // Negative: a corrupted payload never verifies.
-  const int tampered = verify_tampered_image(hash_only);
+  const int tampered = verify_tampered_lms_image(engine);
   if (tampered == 0) {
     uart.write("secure boot tamper check: FAIL (corrupt image accepted)\n");
     return 1;
   }
   uart.write("secure boot tamper check: PASS (rejected)\n");
 
+  // Negative: a corrupted signature is rejected by LMS, not accepted.
+  const int bad_signature = verify_bad_lms_signature(engine);
+  if (bad_signature == 0) {
+    uart.write("secure boot signature check: FAIL (bad signature accepted)\n");
+    return 1;
+  }
+  uart.write("secure boot signature check: PASS (rejected)\n");
+
   // Fail-closed: an all-null engine table must refuse, never accept.
   const pqfw::abi::PqcoreEngineApi null_engine{};
-  const int null_result = verify_embedded_image(null_engine);
+  const int null_result = verify_lms_image(null_engine);
   if (null_result == 0) {
     uart.write("secure boot fail-closed: FAIL (null engine accepted)\n");
     return 1;
   }
   uart.write("secure boot fail-closed: PASS (null engine refused)\n");
+
+  // Framed UART command transport driven through the command router. The
+  // signer is the test LMS key; every quote signature is verified on target
+  // before it is sent. With no stdin input the pump ends at its idle timeout.
+  const int transport = pqfw_app_transport_init(
+      &engine, 0U, &uart_transport_write, &uart, &transport_lms_sign,
+      const_cast<pqfw::abi::PqcoreEngineApi*>(&engine),
+      pqfw::bsp::kRv32LmsSignedImage.data(),
+      static_cast<pqfw::u32>(pqfw::bsp::kRv32LmsSignedImage.size()),
+      pqfw::bsp::kRv32LmsSignedImageSvn);
+  if (transport != 0) {
+    uart.write("transport: FAIL (init) error=");
+    uart.write_hex(static_cast<pqfw::u32>(transport));
+    uart.write("\n");
+    return 1;
+  }
+  uart.write("transport: listening\n");
+  uart.drain();
+  const pqfw::u32 received = pump_uart(uart);
+  if (received == 0U) {
+    uart.write("transport: no external input (idle timeout)\n");
+  } else if (pqfw_app_transport_responses() == 0U) {
+    uart.write("transport: FAIL (framed request unanswered) rx=");
+    uart.write_hex(received);
+    uart.write("\n");
+    return 1;
+  } else {
+    uart.write("transport: PASS (framed request answered) rx=");
+    uart.write_hex(received);
+    uart.write("\n");
+  }
 
   // Entropy bus driver + DRBG fail-closed. The RV32 engine shim has no DRBG
   // entry point, so the manager must latch instead of inventing randomness.
@@ -163,5 +349,8 @@ extern "C" int pqfw_boot_main() {
   uart.write("stack high-water: ");
   uart.write_hex(stack_used_bytes(painted_from));
   uart.write(" of 65536 bytes\n");
+  // The finisher write in _start powers qemu off immediately: make sure the
+  // UART has actually shifted out everything before returning.
+  uart.drain();
   return code;
 }

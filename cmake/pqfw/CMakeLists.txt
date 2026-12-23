@@ -21,6 +21,8 @@ file(GLOB_RECURSE PQFW_LIB_SOURCES CONFIGURE_DEPENDS
   "${PQFW_ROOT}/src/protocol/*.cpp"
   "${PQFW_ROOT}/src/boot/*.cpp"
   "${PQFW_ROOT}/src/fault/*.cpp"
+  "${PQFW_ROOT}/src/app/attestation_service.cpp"
+  "${PQFW_ROOT}/src/app/command_session.cpp"
   "${PQFW_ROOT}/bsp/sim_host/sim_*.cpp")
 file(GLOB_RECURSE PQFW_TEST_SOURCES CONFIGURE_DEPENDS
   "${PQFW_ROOT}/tests/unit/*.cpp"

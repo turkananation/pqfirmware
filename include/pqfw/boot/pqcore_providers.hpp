@@ -24,9 +24,17 @@ namespace boot {
 
 class PqcoreHashProvider final : public IHashProvider {
  public:
-  PqcoreHashProvider(const abi::PqcoreEngineApi& api,
-                     abi::PqcoreModule module) noexcept
+  constexpr PqcoreHashProvider() noexcept : api_(nullptr), module_(0U) {}
+  constexpr PqcoreHashProvider(const abi::PqcoreEngineApi& api,
+                               abi::PqcoreModule module) noexcept
       : api_(&api), module_(module) {}
+
+  // Binds after static (constant) initialization.
+  void rebind(const abi::PqcoreEngineApi& api,
+              abi::PqcoreModule module) noexcept {
+    api_ = &api;
+    module_ = module;
+  }
 
   [[nodiscard]] Result<void> hash32(ConstByteSpan data,
                                    ByteSpan digest_out) noexcept override;

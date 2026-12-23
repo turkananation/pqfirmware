@@ -25,7 +25,9 @@ constexpr u32 kLcr8N1 = 0x03U;      // 8 data bits, no parity, 1 stop bit
 constexpr u32 kLcrDivisorLatch = 0x80U;
 constexpr u32 kFcrEnableClear = 0x07U;  // enable and reset TX/RX FIFOs
 constexpr u32 kMcrDtrRts = 0x03U;
+constexpr u32 kLsrDataReady = 0x01U;
 constexpr u32 kLsrTxHoldingEmpty = 0x20U;
+constexpr u32 kLsrTransmitterEmpty = 0x40U;
 
 using Data = Reg8<Uart16550::kBaseAddress + kData>;
 using DivisorLatchLow = Reg8<Uart16550::kBaseAddress + kData>;
@@ -64,6 +66,25 @@ void Uart16550::write(const char* text) noexcept {
     put(*text);
     ++text;
   }
+}
+
+void Uart16550::write_bytes(const u8* data, usize length) noexcept {
+  for (usize index = 0U; index < length; ++index) {
+    put(static_cast<char>(data[index]));
+  }
+}
+
+void Uart16550::drain() noexcept {
+  while ((LineStatus::read() & kLsrTransmitterEmpty) == 0U) {
+  }
+}
+
+bool Uart16550::read(u8& out) noexcept {
+  if ((LineStatus::read() & kLsrDataReady) == 0U) {
+    return false;
+  }
+  out = static_cast<u8>(Data::read());
+  return true;
 }
 
 void Uart16550::write_hex(u32 value) noexcept {

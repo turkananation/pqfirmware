@@ -5,7 +5,8 @@
 
 #if defined(PQFW_HAVE_PQCORE_RV32)
 
-// C ABI exported by rust/pqcore_rv32_shim (no_std PQCore hash + ML-DSA).
+// C ABI exported by rust/pqcore_rv32_shim (no_std PQCore hash + ML-DSA +
+// LMS/HSS).
 extern "C" {
 int pqfw_rv32_sha3_256(const pqfw::u8* data, pqfw::u32 len,
                       pqfw::u8* out) noexcept;
@@ -15,6 +16,17 @@ int pqfw_rv32_mldsa65_verify(const pqfw::u8* public_key,
                             const pqfw::u8* context, pqfw::u32 context_len,
                             const pqfw::u8* signature,
                             pqfw::u32 signature_len) noexcept;
+int pqfw_rv32_lms_verify(const pqfw::u8* public_key,
+                        pqfw::u32 public_key_len, const pqfw::u8* message,
+                        pqfw::u32 message_len, const pqfw::u8* signature,
+                        pqfw::u32 signature_len) noexcept;
+int pqfw_rv32_hss_verify(const pqfw::u8* public_key,
+                        pqfw::u32 public_key_len, const pqfw::u8* message,
+                        pqfw::u32 message_len, const pqfw::u8* signature,
+                        pqfw::u32 signature_len) noexcept;
+int pqfw_rv32_hss_levels(const pqfw::u8* public_key,
+                         pqfw::u32 public_key_len,
+                         pqfw::u32* levels_out) noexcept;
 }
 
 namespace pqfw {
@@ -43,23 +55,55 @@ extern "C" abi::PqcoreError shim_sha3_256(
   return abi::PqcoreError{abi::kPqcoreOk, 0U};
 }
 
-// Adapter matching pqcore_mldsa65_verify: context and message are passed
-// separately, exactly like the full C ABI.
-extern "C" abi::PqcoreError shim_mldsa65_verify(
+// The ML-DSA-65 adapter (matching pqcore_mldsa65_verify) is intentionally not
+// instantiated here: measured verification needs about 116 KiB of stack, so
+// RV32 must refuse it. The shim still exports pqfw_rv32_mldsa65_verify for a
+// larger-stack BSP, which would add its own adapter.
+
+// Adapters matching pqcore_lms_verify / pqcore_hss_verify: no context
+// parameter, so the caller stages header prefix and payload into one message.
+extern "C" abi::PqcoreError shim_lms_verify(
     abi::PqcoreModule module, abi::PqcoreConstBuffer public_key,
-    abi::PqcoreConstBuffer message, abi::PqcoreConstBuffer context,
-    abi::PqcoreConstBuffer signature,
+    abi::PqcoreConstBuffer message, abi::PqcoreConstBuffer signature,
     abi::PqcoreServiceOutput* service_out) noexcept {
   static_cast<void>(module);
   if (service_out != nullptr) {
     service_out->indicator = 1U;  // non-approved, never overridden
     service_out->written = 0U;
   }
-  const int result = pqfw_rv32_mldsa65_verify(
-      public_key.data, public_key.len, message.data, message.len, context.data,
-      context.len, signature.data, signature.len);
+  const int result =
+      pqfw_rv32_lms_verify(public_key.data, public_key.len, message.data,
+                           message.len, signature.data, signature.len);
   if (result != 0) {
     return abi::PqcoreError{abi::kPqcoreAuthenticationFailed, 2U};
+  }
+  return abi::PqcoreError{abi::kPqcoreOk, 0U};
+}
+
+extern "C" abi::PqcoreError shim_hss_verify(
+    abi::PqcoreModule module, abi::PqcoreConstBuffer public_key,
+    abi::PqcoreConstBuffer message, abi::PqcoreConstBuffer signature,
+    abi::PqcoreServiceOutput* service_out) noexcept {
+  static_cast<void>(module);
+  if (service_out != nullptr) {
+    service_out->indicator = 1U;  // non-approved, never overridden
+    service_out->written = 0U;
+  }
+  const int result =
+      pqfw_rv32_hss_verify(public_key.data, public_key.len, message.data,
+                           message.len, signature.data, signature.len);
+  if (result != 0) {
+    return abi::PqcoreError{abi::kPqcoreAuthenticationFailed, 2U};
+  }
+  return abi::PqcoreError{abi::kPqcoreOk, 0U};
+}
+
+extern "C" abi::PqcoreError shim_hss_levels(const u8* public_key,
+                                            u32 public_key_len,
+                                            u32* levels_out) noexcept {
+  const int result = pqfw_rv32_hss_levels(public_key, public_key_len, levels_out);
+  if (result != 0) {
+    return abi::PqcoreError{abi::kPqcoreInvalidArgument, 1U};
   }
   return abi::PqcoreError{abi::kPqcoreOk, 0U};
 }
@@ -72,7 +116,14 @@ const abi::PqcoreEngineApi& rv32_engine_api() noexcept {
   static const abi::PqcoreEngineApi table = [] {
     abi::PqcoreEngineApi api{};
     api.module_sha3_256 = &shim_sha3_256;
-    api.mldsa65_verify = &shim_mldsa65_verify;
+    // ML-DSA-65 verify is deliberately NOT bound on RV32: measured stack
+    // high-water is 0x1D114 = 119,060 bytes, which cannot fit the normative
+    // 64 KiB stack. Calling it would silently overflow, so the provider must
+    // fail closed (kNotInitialized) instead. Larger platforms bind it through
+    // their own engine table (the host engine does).
+    api.lms_verify = &shim_lms_verify;
+    api.hss_verify = &shim_hss_verify;
+    api.hss_public_key_levels = &shim_hss_levels;
     return api;
   }();
   return table;
