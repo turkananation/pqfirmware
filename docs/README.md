@@ -63,6 +63,18 @@ CC or EUCC compliance result.
 | [adr/0001-two-build-trees.md](adr/0001-two-build-trees.md) | Why the repository keeps two separately built trees |
 | [adr/0002-64kib-stack-budget.md](adr/0002-64kib-stack-budget.md) | Why 64 KiB is the normative stack budget |
 | [adr/0003-injected-pqcore-engine.md](adr/0003-injected-pqcore-engine.md) | Why PQCore is injected as a function table instead of linked into every image |
+| [adr/0004-nvm-tree-storage.md](adr/0004-nvm-tree-storage.md) | Journal as state authority, separate authenticated node store for tree material |
+| [adr/0005-monotonic-floor.md](adr/0005-monotonic-floor.md) | OTP block floor plus hardware monotonic counter as the anti-rollback floor |
+| [adr/0006-stateful-engine-and-accelerator.md](adr/0006-stateful-engine-and-accelerator.md) | The Stateful Signature Engine block and the shared accelerator bindings |
+| [adr/0007-key-hierarchy-and-wrapping.md](adr/0007-key-hierarchy-and-wrapping.md) | Root, KEK, wrapped keys, handle and zeroization rules |
+
+## Deep design plans
+
+| Document | What it covers |
+| --- | --- |
+| [plans/STATEFUL_TREE_STORAGE.md](plans/STATEFUL_TREE_STORAGE.md) | LMS/XMSS/HSS tree storage in hardware NVM: tiers, arithmetic, traversal strategies, layouts, wear and power-loss recovery, hardware/software split |
+| [plans/HARDWARE_INTEGRATION.md](plans/HARDWARE_INTEGRATION.md) | Stateful Signature Engine, additive register map, ring/DMA/mailbox path, Keccak/NTT datapath, bring-up stages and phase acceptance criteria |
+| [plans/KEY_MANAGEMENT.md](plans/KEY_MANAGEMENT.md) | Key hierarchy, slots and vault, wrapping, lifecycle, provisioning and FIPS-boundary implications |
 
 ## MISRA-oriented baseline
 
