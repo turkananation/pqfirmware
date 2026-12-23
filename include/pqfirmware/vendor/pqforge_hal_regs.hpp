@@ -103,9 +103,9 @@ inline constexpr std::uint32_t kCtrlStart = std::uint32_t{1} << 0;
 inline constexpr std::uint32_t kCtrlReset = std::uint32_t{1} << 1;
 inline constexpr std::uint32_t kCtrlIrqEnable = std::uint32_t{1} << 2;
 inline constexpr std::uint32_t kCtrlZeroize = std::uint32_t{1} << 3;
-// Status register.
+// Read-only hardware status register.
 inline constexpr std::uint32_t kCsrStatus = 0x0000'0004u;
-inline constexpr Access kCsrStatusAccess = Access::ReadWrite;
+inline constexpr Access kCsrStatusAccess = Access::ReadOnly;
 inline constexpr std::uint32_t kStatusReady = std::uint32_t{1} << 0;
 inline constexpr std::uint32_t kStatusBusy = std::uint32_t{1} << 1;
 inline constexpr std::uint32_t kStatusDone = std::uint32_t{1} << 2;
@@ -174,9 +174,9 @@ inline constexpr Access kMailboxCommandAccess = Access::ReadWrite;
 // Device-to-host response FIFO.
 inline constexpr std::uint32_t kMailboxResponse = 0x0000'0004u;
 inline constexpr Access kMailboxResponseAccess = Access::ReadWrite;
-// Mailbox status.
+// Read-only mailbox FIFO status.
 inline constexpr std::uint32_t kMailboxStatus = 0x0000'0008u;
-inline constexpr Access kMailboxStatusAccess = Access::ReadWrite;
+inline constexpr Access kMailboxStatusAccess = Access::ReadOnly;
 inline constexpr std::uint32_t kMailboxStatusEmpty = std::uint32_t{1} << 0;
 inline constexpr std::uint32_t kMailboxStatusFull = std::uint32_t{1} << 1;
 // Mailbox FIFO depth.
@@ -200,9 +200,9 @@ inline constexpr Access kSharedIoStatusAccess = Access::ReadWrite;
 // Shared I/O capacity in bytes.
 inline constexpr std::uint32_t kSharedIoCapacity = 0x0000'000Cu;
 inline constexpr Access kSharedIoCapacityAccess = Access::ReadWrite;
-// Write-only key material register.
+// Write-only key material register. A read never returns staged key bytes.
 inline constexpr std::uint32_t kKeyVaultData = 0x0000'0000u;
-inline constexpr Access kKeyVaultDataAccess = Access::ReadWrite;
+inline constexpr Access kKeyVaultDataAccess = Access::WriteOnly;
 // Key slot index.
 inline constexpr std::uint32_t kKeyVaultIndex = 0x0000'0004u;
 inline constexpr Access kKeyVaultIndexAccess = Access::ReadWrite;
@@ -223,7 +223,31 @@ inline constexpr std::uint32_t kReservedScratch = 0x0000'0000u;
 inline constexpr Access kReservedScratchAccess = Access::ReadWrite;
 // Read-only window magic value.
 inline constexpr std::uint32_t kReservedMagic = 0x0000'0004u;
-inline constexpr Access kReservedMagicAccess = Access::ReadWrite;
+inline constexpr Access kReservedMagicAccess = Access::ReadOnly;
+// Secure-element status. PRESENT and READY are hardware state; ROLLBACK_LATCHED is sticky until reset.
+inline constexpr std::uint32_t kSeStatus = 0x0000'0008u;
+inline constexpr Access kSeStatusAccess = Access::ReadOnly;
+inline constexpr std::uint32_t kSeStatusPresent = std::uint32_t{1} << 0;
+inline constexpr std::uint32_t kSeStatusReady = std::uint32_t{1} << 1;
+inline constexpr std::uint32_t kSeStatusRollbackLatched = std::uint32_t{1} << 2;
+// Secure-element domain selector. Values at or above SE_DOMAIN_COUNT are rejected.
+inline constexpr std::uint32_t kSeDomain = 0x0000'000Cu;
+inline constexpr Access kSeDomainAccess = Access::ReadWrite;
+// Monotonic counter value of the selected domain.
+inline constexpr std::uint32_t kSeCounter = 0x0000'0010u;
+inline constexpr Access kSeCounterAccess = Access::ReadOnly;
+// Write-to-advance target for the selected domain. Counters never decrement.
+inline constexpr std::uint32_t kSeCounterTarget = 0x0000'0014u;
+inline constexpr Access kSeCounterTargetAccess = Access::WriteOnly;
+// Write-to-burn OTP floor for the selected domain. Floors are one-way and never decrease.
+inline constexpr std::uint32_t kSeOtpFloor = 0x0000'0018u;
+inline constexpr Access kSeOtpFloorAccess = Access::WriteOnly;
+// Current OTP floor of the selected domain.
+inline constexpr std::uint32_t kSeOtpFloorValue = 0x0000'001Cu;
+inline constexpr Access kSeOtpFloorValueAccess = Access::ReadOnly;
+// Status code of the last secure-element operation; zero after success.
+inline constexpr std::uint32_t kSeError = 0x0000'0020u;
+inline constexpr Access kSeErrorAccess = Access::ReadOnly;
 
 // ABI and policy constants
 
@@ -257,6 +281,8 @@ inline constexpr std::uint32_t kWatchdogMinTicks = 0x0000'0010u;
 inline constexpr std::uint32_t kWatchdogTimeoutTicks = 0x0000'0400u;
 // Value written to FAULT_INJECT_DIAG to arm non-production fault injection; refused when the production lock is set.
 inline constexpr std::uint32_t kFaultInjectUnlockMagic = 0x4649'554Cu;
+// Number of secure-element counter domains; valid domain values are less than SE_DOMAIN_COUNT.
+inline constexpr std::uint32_t kSeDomainCount = 0x0000'0005u;
 
 // Rings, payload RAM, and one-way storage
 
@@ -387,12 +413,26 @@ static_assert(offsetof(KeyVaultBlock, zeroize) == kKeyVaultZeroize, "KeyVaultBlo
 struct ReservedBlock {
     std::uint32_t scratch;
     std::uint32_t magic;
-    std::uint8_t reserved_0[2040];
+    std::uint32_t se_status;
+    std::uint32_t se_domain;
+    std::uint32_t se_counter;
+    std::uint32_t se_counter_target;
+    std::uint32_t se_otp_floor;
+    std::uint32_t se_otp_floor_value;
+    std::uint32_t se_error;
+    std::uint8_t reserved_0[2012];
     std::uint8_t otp[2048];
 };
 static_assert(sizeof(ReservedBlock) == kReservedWindowBytes, "ReservedBlock size drift");
 static_assert(offsetof(ReservedBlock, scratch) == kReservedScratch, "ReservedBlock.scratch offset drift");
 static_assert(offsetof(ReservedBlock, magic) == kReservedMagic, "ReservedBlock.magic offset drift");
+static_assert(offsetof(ReservedBlock, se_status) == kSeStatus, "ReservedBlock.se_status offset drift");
+static_assert(offsetof(ReservedBlock, se_domain) == kSeDomain, "ReservedBlock.se_domain offset drift");
+static_assert(offsetof(ReservedBlock, se_counter) == kSeCounter, "ReservedBlock.se_counter offset drift");
+static_assert(offsetof(ReservedBlock, se_counter_target) == kSeCounterTarget, "ReservedBlock.se_counter_target offset drift");
+static_assert(offsetof(ReservedBlock, se_otp_floor) == kSeOtpFloor, "ReservedBlock.se_otp_floor offset drift");
+static_assert(offsetof(ReservedBlock, se_otp_floor_value) == kSeOtpFloorValue, "ReservedBlock.se_otp_floor_value offset drift");
+static_assert(offsetof(ReservedBlock, se_error) == kSeError, "ReservedBlock.se_error offset drift");
 static_assert(offsetof(ReservedBlock, otp) == kOtpOffset, "ReservedBlock.otp offset drift");
 
 // Structural invariants
