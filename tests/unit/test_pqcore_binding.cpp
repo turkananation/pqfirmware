@@ -11,6 +11,7 @@
 #include "pqfw/crypto/cast_runner.hpp"
 #include "pqfw/crypto/pct_runner.hpp"
 #include "pqfw/crypto/pqcore_backend.hpp"
+#include "pqfw/crypto/pqcore_key_service.hpp"
 #include "pqfw/fips/error_latch.hpp"
 #include "pqfw/fips/zeroize_controller.hpp"
 #include "sim_host/sim_otp.hpp"
@@ -48,6 +49,60 @@ constexpr usize kPayloadBytes = 64U;
 constexpr usize kMldsa65SignatureBytes =
     static_cast<usize>(pqfw::abi::kPqcoreMldsa65SignatureBytes);
 constexpr usize kImageCapacity = 4096U;
+
+// Per-operation stack measurement. The unused stack below the current frame is
+// painted and the deepest modified byte is the high-water mark; the RV32 BSP
+// uses the same technique. This is a host measurement (upper bound), not a
+// silicon claim, and it is recorded so a 64 KiB RV32 decision has evidence.
+struct StackRecord {
+  const char* name;
+  usize bytes;
+};
+
+constexpr usize kMaxStackRecords = 16U;
+std::array<StackRecord, kMaxStackRecords> g_stack_records{};
+usize g_stack_count = 0U;
+
+template <typename Op>
+__attribute__((noinline)) auto measure_stack(const char* name, Op&& op)
+    -> decltype(op()) {
+  // The real stack pointer, so the painted area is strictly below every live
+  // caller local (a frame address is unreliable with omitted frame pointers).
+  pqfw::uptr stack_pointer = 0U;
+#if defined(__x86_64__)
+  __asm__ volatile("mov %%rsp, %0" : "=r"(stack_pointer));
+#elif defined(__aarch64__)
+  __asm__ volatile("mov %0, sp" : "=r"(stack_pointer));
+#else
+  stack_pointer = reinterpret_cast<pqfw::uptr>(__builtin_frame_address(0));
+#endif
+  volatile u8* top = reinterpret_cast<volatile u8*>(stack_pointer);
+  constexpr usize kPaintBytes = 2U * 1024U * 1024U;
+  volatile u8* base = top - kPaintBytes;
+  for (usize index = 0U; index < kPaintBytes; ++index) {
+    base[index] = 0xA5U;
+  }
+  auto result = op();
+  usize used = 0U;
+  for (usize index = 0U; index < kPaintBytes; ++index) {
+    if (base[index] != 0xA5U) {
+      used = kPaintBytes - index;
+      break;
+    }
+  }
+  if (g_stack_count < g_stack_records.size()) {
+    g_stack_records[g_stack_count] = StackRecord{name, used};
+    ++g_stack_count;
+  }
+  return result;
+}
+
+void print_stack_records() {
+  for (usize index = 0U; index < g_stack_count; ++index) {
+    std::printf("stack: %-28s %8zu bytes\n", g_stack_records[index].name,
+                g_stack_records[index].bytes);
+  }
+}
 
 bool generate_keypair(const PqcoreEngineApi& api, PqcoreModule module,
                       std::array<u8, 1952U>& public_key,
@@ -229,6 +284,14 @@ void test_pqcore_image_boot() {
   const pqfw::Result<pqfw::boot::VerifiedImage> verified =
       verify(*api, module, public_key, image, length);
   PQFW_CHECK(verified.is_ok());
+  if (verified.is_err()) {
+    // The PQCore snapshot currently rejects a keygen/sign/verify roundtrip;
+    // keep the remaining negative checks running and report the failure.
+    std::printf("pqcore image boot verify failed: %s\n",
+                pqfw::error_name(verified.error()));
+    pqfw::secure_zeroize_array(secret_key.data(), secret_key.size());
+    return;
+  }
   PQFW_CHECK(verified.value().svn == 3U);
   PQFW_CHECK(verified.value().algorithm == SignatureAlgorithm::kMlDsa65);
 
@@ -386,6 +449,251 @@ void test_pqcore_pct_and_cast() {
                           ConstByteSpan(abc.data(), abc.size()),
                           ByteSpan(digest.data(), digest.size()))
                  .error() == pqfw::Error::kUnsupported);
+#endif
+}
+
+void test_pqcore_key_service() {
+#if defined(PQFW_HAVE_PQCORE)
+  PQFW_CHECK(pqfw::test::host_engine_init().is_ok());
+  const PqcoreEngineApi* api = pqfw::test::host_engine_api();
+  const PqcoreModule module = pqfw::test::host_engine_module();
+  if (api == nullptr) {
+    return;
+  }
+
+  pqfw::crypto::KeySlotTable table;
+  std::array<u8, pqfw::crypto::KeyVault::kStorageBytes> storage{};
+  pqfw::crypto::KeyVault vault(
+      table, pqfw::ByteSpan(storage.data(), storage.size()));
+  pqfw::crypto::PqcoreKeyService key_service;
+  PQFW_CHECK(key_service
+                 .bind(*api, module, vault,
+                       pqfw::abi::kPqcoreEntropyClassTestMock, 256U)
+                 .is_ok());
+  pqfw::crypto::CryptoService service(key_service);
+
+  // SLH-DSA-128f runs first so a failure in another family cannot hide it.
+  // Its signature is the largest PQCore C ABI output (17,088 B), so its stack
+  // is the one that decides whether the op can ever run on RV32.
+  {
+    std::array<u8, 4U + pqfw::abi::kPqcoreSlhdsa128fPublicKeyBytes> slh_generated{};
+    const pqfw::Result<pqfw::crypto::CryptoOutcome> slh_keygen = measure_stack(
+        "slhdsa128f-keygen", [&] {
+          return service.execute(pqfw::crypto::ServiceId::kSlhDsaKeygen,
+                                 ConstByteSpan(),
+                                 pqfw::ByteSpan(slh_generated.data(),
+                                                slh_generated.size()));
+        });
+    PQFW_CHECK(slh_keygen.is_ok());
+    if (slh_keygen.is_ok()) {
+      const u32 slh_handle = pqfw::read_le32(slh_generated.data());
+      std::array<u8, 4U + 16U> slh_sign_input{};
+      pqfw::write_le32(slh_sign_input.data(), slh_handle);
+      for (usize index = 0U; index < 16U; ++index) {
+        slh_sign_input[4U + index] = static_cast<u8>(index);
+      }
+      std::array<u8, pqfw::abi::kPqcoreSlhdsa128fSignatureBytes> slh_signature{};
+      const pqfw::Result<pqfw::crypto::CryptoOutcome> slh_sign = measure_stack(
+          "slhdsa128f-sign", [&] {
+            return service.execute(pqfw::crypto::ServiceId::kSlhDsaSign,
+                                   ConstByteSpan(slh_sign_input.data(),
+                                                 slh_sign_input.size()),
+                                   pqfw::ByteSpan(slh_signature.data(),
+                                                  slh_signature.size()));
+          });
+      PQFW_CHECK(slh_sign.is_ok());
+      if (slh_sign.is_ok()) {
+        std::array<u8, pqfw::abi::kPqcoreSlhdsa128fPublicKeyBytes +
+                           pqfw::abi::kPqcoreSlhdsa128fSignatureBytes + 16U>
+            slh_verify_input{};
+        usize slh_offset = 0U;
+        for (usize index = 0U;
+             index < pqfw::abi::kPqcoreSlhdsa128fPublicKeyBytes; ++index) {
+          slh_verify_input[slh_offset++] = slh_generated[4U + index];
+        }
+        for (usize index = 0U; index < slh_signature.size(); ++index) {
+          slh_verify_input[slh_offset++] = slh_signature[index];
+        }
+        for (usize index = 0U; index < 16U; ++index) {
+          slh_verify_input[slh_offset++] = static_cast<u8>(index);
+        }
+        std::array<u8, 1> slh_status{};
+        PQFW_CHECK(
+            measure_stack("slhdsa128f-verify", [&] {
+              return service.execute(
+                  pqfw::crypto::ServiceId::kSlhDsaVerify,
+                  ConstByteSpan(slh_verify_input.data(), slh_offset),
+                  pqfw::ByteSpan(slh_status.data(), slh_status.size()));
+            }).is_ok());
+        PQFW_CHECK(slh_status[0] == 0U);
+      }
+    }
+  }
+  print_stack_records();
+
+  constexpr usize kPublic65 =
+      static_cast<usize>(pqfw::abi::kPqcoreMldsa65PublicKeyBytes);
+  constexpr usize kSignature65 =
+      static_cast<usize>(pqfw::abi::kPqcoreMldsa65SignatureBytes);
+
+  // Keygen: handle || public key, and the vault owns the secret.
+  std::array<u8, 4U + kPublic65> generated{};
+  const pqfw::Result<pqfw::crypto::CryptoOutcome> keygen = measure_stack(
+      "mldsa65-keygen", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlDsa65Keygen,
+                               ConstByteSpan(),
+                               pqfw::ByteSpan(generated.data(),
+                                              generated.size()));
+      });
+  PQFW_CHECK(keygen.is_ok());
+  if (keygen.is_err()) {
+    return;
+  }
+  const u32 handle = pqfw::read_le32(generated.data());
+  PQFW_CHECK(handle != 0U);
+  PQFW_CHECK(vault.live_slots() == 1U);
+  std::array<u8, 4> handle_bytes{};
+  pqfw::write_le32(handle_bytes.data(), handle);
+
+  // Export-public returns the public key and nothing else.
+  std::array<u8, kPublic65> exported{};
+  PQFW_CHECK(
+      measure_stack("mldsa65-export", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kKeyExportPublic,
+                               ConstByteSpan(handle_bytes.data(),
+                                             handle_bytes.size()),
+                               pqfw::ByteSpan(exported.data(),
+                                              exported.size()));
+      }).is_ok());
+  PQFW_CHECK(pqfw::ct_equal_bytes(exported.data(), generated.data() + 4U,
+                                  kPublic65));
+
+  // Sign.
+  std::array<u8, 32> message{};
+  for (usize index = 0U; index < message.size(); ++index) {
+    message[index] = static_cast<u8>(index + 1U);
+  }
+  std::array<u8, 4U + 32U> sign_input{};
+  pqfw::write_le32(sign_input.data(), handle);
+  for (usize index = 0U; index < message.size(); ++index) {
+    sign_input[4U + index] = message[index];
+  }
+  std::array<u8, kSignature65> signature{};
+  PQFW_CHECK(
+      measure_stack("mldsa65-sign", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlDsa65Sign,
+                               ConstByteSpan(sign_input.data(),
+                                             sign_input.size()),
+                               pqfw::ByteSpan(signature.data(),
+                                              signature.size()));
+      }).is_ok());
+
+  // Verify the genuine signature, then a tampered one.
+  std::array<u8, kPublic65 + kSignature65 + 32U> verify_input{};
+  usize offset = 0U;
+  for (usize index = 0U; index < exported.size(); ++index) {
+    verify_input[offset++] = exported[index];
+  }
+  for (usize index = 0U; index < signature.size(); ++index) {
+    verify_input[offset++] = signature[index];
+  }
+  for (usize index = 0U; index < message.size(); ++index) {
+    verify_input[offset++] = message[index];
+  }
+  std::array<u8, 1> status{};
+  PQFW_CHECK(
+      measure_stack("mldsa65-verify", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlDsa65Verify,
+                               ConstByteSpan(verify_input.data(), offset),
+                               pqfw::ByteSpan(status.data(), status.size()));
+      }).is_ok());
+  PQFW_CHECK(status[0] == 0U);
+  verify_input[kPublic65 + 7U] ^= 0xFFU;
+  PQFW_CHECK(
+      measure_stack("mldsa65-verify-bad", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlDsa65Verify,
+                               ConstByteSpan(verify_input.data(), offset),
+                               pqfw::ByteSpan(status.data(), status.size()));
+      }).error() == pqfw::Error::kAuthenticationFailed);
+
+  // Release zeroizes the key; the handle is dead afterwards. This also frees
+  // the slot the KEM sequence below needs.
+  std::array<u8, 1> released{};
+  PQFW_CHECK(
+      measure_stack("key-release", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kKeyRelease,
+                               ConstByteSpan(handle_bytes.data(),
+                                             handle_bytes.size()),
+                               pqfw::ByteSpan(released.data(),
+                                              released.size()));
+      }).is_ok());
+  PQFW_CHECK(service
+                 .execute(pqfw::crypto::ServiceId::kMlDsa65Sign,
+                          ConstByteSpan(sign_input.data(), sign_input.size()),
+                          pqfw::ByteSpan(signature.data(), signature.size()))
+                 .error() == pqfw::Error::kNotFound);
+
+  // ML-KEM-768: keygen -> encaps -> decaps must agree on the shared secret,
+  // which never leaves the vault.
+  constexpr usize kMlkemEk =
+      static_cast<usize>(pqfw::abi::kPqcoreMlkem768EncapsulationKeyBytes);
+  constexpr usize kMlkemCt =
+      static_cast<usize>(pqfw::abi::kPqcoreMlkem768CiphertextBytes);
+  std::array<u8, 4U + kMlkemEk> kem_generated{};
+  PQFW_CHECK(
+      measure_stack("mlkem768-keygen", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlKem768Keygen,
+                               ConstByteSpan(),
+                               pqfw::ByteSpan(kem_generated.data(),
+                                              kem_generated.size()));
+      }).is_ok());
+  const u32 kem_handle = pqfw::read_le32(kem_generated.data());
+  std::array<u8, 4U + kMlkemCt> encapsulated{};
+  PQFW_CHECK(
+      measure_stack("mlkem768-encaps", [&] {
+        return service.execute(
+            pqfw::crypto::ServiceId::kMlKem768Encaps,
+            ConstByteSpan(kem_generated.data() + 4U, kMlkemEk),
+            pqfw::ByteSpan(encapsulated.data(), encapsulated.size()));
+      }).is_ok());
+  const u32 shared_one = pqfw::read_le32(encapsulated.data());
+  std::array<u8, 4U + kMlkemCt> decaps_input{};
+  pqfw::write_le32(decaps_input.data(), kem_handle);
+  for (usize index = 0U; index < kMlkemCt; ++index) {
+    decaps_input[4U + index] = encapsulated[4U + index];
+  }
+  std::array<u8, 4> shared_two_bytes{};
+  PQFW_CHECK(
+      measure_stack("mlkem768-decaps", [&] {
+        return service.execute(pqfw::crypto::ServiceId::kMlKem768Decaps,
+                               ConstByteSpan(decaps_input.data(),
+                                             decaps_input.size()),
+                               pqfw::ByteSpan(shared_two_bytes.data(),
+                                              shared_two_bytes.size()));
+      }).is_ok());
+  const u32 shared_two = pqfw::read_le32(shared_two_bytes.data());
+  const pqfw::Result<ConstByteSpan> secret_one = vault.secret(shared_one);
+  const pqfw::Result<ConstByteSpan> secret_two = vault.secret(shared_two);
+  PQFW_CHECK(secret_one.is_ok() && secret_two.is_ok());
+  if (secret_one.is_ok() && secret_two.is_ok()) {
+    PQFW_CHECK(secret_one.value().size() ==
+               static_cast<usize>(pqfw::abi::kPqcoreMlkemSharedSecretBytes));
+    PQFW_CHECK(pqfw::ct_equal_bytes(secret_one.value().data(),
+                                    secret_two.value().data(),
+                                    secret_one.value().size()));
+  }
+
+  // Free the three KEM slots before the SLH-DSA section.
+  for (const u32 key : {shared_one, shared_two, kem_handle}) {
+    std::array<u8, 4> bytes{};
+    pqfw::write_le32(bytes.data(), key);
+    PQFW_CHECK(service
+                   .execute(pqfw::crypto::ServiceId::kKeyRelease,
+                            ConstByteSpan(bytes.data(), bytes.size()),
+                            pqfw::ByteSpan(released.data(), released.size()))
+                   .is_ok());
+  }
+
 #endif
 }
 

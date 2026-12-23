@@ -48,7 +48,7 @@ big-endian. A frame is `12 + N + 4` bytes for an `N`-byte payload.
 | 2 | 1 | version | `1` |
 | 3 | 1 | kind | 1..4 (see below) |
 | 4 | 4 | sequence | caller-chosen 32-bit value |
-| 8 | 2 | payload length | 0..4096 |
+| 8 | 2 | payload length | 0..24576 |
 | 10 | 2 | reserved | must be `0` |
 | 12 | N | payload | command id and command data |
 | 12 + N | 4 | CRC-32C | over bytes `0 .. 12+N-1` |
@@ -77,8 +77,13 @@ Limits come from `include/pqfw/config.hpp`:
 | --- | ---: |
 | `kFrameHeaderBytes` | 12 |
 | `kFrameCrcBytes` | 4 |
-| `kMaxPayloadBytes` | 4096 |
-| `kMaxFrameBytes` | 4112 |
+| `kMaxPayloadBytes` | 24576 |
+| `kMaxFrameBytes` | 24592 |
+
+The 24 KiB payload bound is sized for the largest PQCore C ABI output the
+command session can return: the 17,088-byte SLH-DSA-128f signature (plus the
+command id and a bounded message for a verify request). It is firmware policy,
+not a pqforge_hal constant; the frame length field itself is a `u16`.
 
 ## 3. CRC-32C
 
@@ -158,26 +163,61 @@ pointers, so there is no virtual dispatch and no allocation.
 | success | response encoded, `dispatched_++` |
 
 The payload area reserved for a handler is
-`min(response_frame.size() - 16, 4096)` bytes. With the session's 4112-byte
-response buffer this is exactly 4096 bytes.
+`min(response_frame.size() - 16, 24576)` bytes. With the session's 24592-byte
+response buffer this is exactly 24576 bytes.
 
 ## 6. Built-in commands
 
-`CommandSession::initialize` registers three commands
-(`include/pqfw/app/command_session.hpp`,
-`include/pqfw/app/attestation_service.hpp`):
+`CommandSession::initialize` registers the transport commands and the
+key-service commands (`include/pqfw/app/command_session.hpp`,
+`include/pqfw/app/attestation_service.hpp`,
+`include/pqfw/app/key_service_commands.hpp`):
 
 | Id | Name | Request body | Response payload |
 | ---: | --- | --- | --- |
 | `0x0001` | echo | arbitrary bytes | the same bytes, truncated to the response capacity |
 | `0x0002` | version | ignored | 4 bytes: major, minor, patch, `0` |
 | `0x0003` | quote | exactly 32 nonce bytes | signed quote: 80-byte body followed by the signature |
+| `0x0010` | keygen | kind `u8` | handle `u32` followed by the public key |
+| `0x0011` | sign | handle `u32` followed by the message | signature |
+| `0x0012` | verify | kind `u8`, public key, signature, message | one status byte (`0` verified) |
+| `0x0013` | export-public | handle `u32` | public key |
+| `0x0014` | kem-encaps | kind `u8` followed by the encapsulation key | handle `u32` followed by the ciphertext |
+| `0x0015` | kem-decaps | handle `u32` followed by the ciphertext | handle `u32` |
+| `0x0016` | key-release | handle `u32` | one status byte (`0`) |
 
 The version bytes are `0, 2, 0, 0` because `kFirmwareVersionMajor = 0`,
 `kFirmwareVersionMinor = 2`, `kFirmwareVersionPatch = 0`
 (`include/pqfw/config.hpp`). The trailing byte is zero.
 
 Echo returns `min(request.size(), response.size())` bytes.
+
+### 6.1 Key service commands
+
+`kind` uses the `KeyKind` values: `1` ML-DSA-65, `2` ML-DSA-87, `3`
+ML-KEM-768, `5` ML-DSA-44, `6` ML-KEM-512, `7` ML-KEM-1024, `8`
+SLH-DSA-128f. Value `4` is a KEM shared secret stored in the vault; it is
+never a selector.
+
+Every key command goes through `CryptoService` over `PqcoreKeyService`
+(`include/pqfw/crypto/pqcore_key_service.hpp`), never straight to the engine:
+
+- A key is referenced by a 32-bit vault handle. Secrets never appear in a
+  request or response; public/encapsulation keys, signatures and ciphertexts
+  are public data, and KEM shared secrets are stored in the vault and returned
+  as a handle.
+- `export-public` returns only the stored public key of a handle.
+- Handles are validated on every use: an unknown handle is `kNotFound`, a
+  handle of the wrong algorithm (for example a shared secret used to sign) is
+  `kInvalidArgument`.
+- `key-release` zeroizes the secret before retiring the slot.
+- Entropy is declared through the module before each randomized operation; a
+  refusal latches the service, zeroizes the vault and returns
+  `kEntropyFailure` (every later request is `kFaultLatched`).
+- LMS/HSS signing is not exposed: the HSS P0 key-reuse remediation has not
+  landed and PQCore's C ABI has no LMS signer. FN-DSA and HQC are not reachable
+  from firmware because PQCore exports them only as Rust crates, not through
+  the C ABI.
 
 ## 7. Quote request
 
@@ -201,8 +241,8 @@ durable in this bring-up, so signing twice with the same leaf would undermine a
 stateful key (comment in `attestation_service.hpp`). The latch is per
 `AttestationService` object and is never cleared at runtime.
 
-Through the UART session the response payload area is 4096 bytes, so at most
-4016 signature bytes fit after the 80-byte body. A signer that reports more
+Through the UART session the response payload area is 24576 bytes, so at most
+24496 signature bytes fit after the 80-byte body. A signer that reports more
 than that makes `sign_quote` return `kInternal`. The 1292-byte LMS test
 signature and the 3309-byte ML-DSA-65 signature both fit.
 
@@ -212,28 +252,26 @@ What the code actually does:
 
 - The frame header carries a 32-bit sequence; the router copies the request
   sequence into the response.
-- **Nothing in the UART path validates, orders, deduplicates or persists
-  sequence numbers.** The stream decoder does not inspect them, the router
-  does not compare them, and the session keeps no sequence state. A duplicated
-  request is dispatched again; only the quote command happens to refuse a
-  second request because of its one-quote latch (`kBusy`).
-- `ReplayWindow` (`include/pqfw/protocol/replay_window.hpp`) implements a
-  64-bit sliding window: bit 0 is the highest accepted sequence, bit N is
-  `highest - N`; zero is invalid; duplicates are `kReplay`; anything older
-  than `highest - 63` is `kTooOld`; a newer sequence shifts the bitmap. It is
-  unit-tested (`test_protocol.cpp`, `test_counter_fault.cpp`) but is **not
-  instantiated by the command session or the router** in this tree.
+- `CommandSession::on_frame` runs every request frame through a
+  `ReplayWindow` (`include/pqfw/protocol/replay_window.hpp`) **before**
+  dispatch. The token is `(epoch << 32) | sequence`, where the transport sets
+  the epoch (`set_replay_epoch`, default 0). A duplicate is refused as
+  `kReplay` and a sequence older than the window as `kRollback`; both increment
+  `replayed()` and produce no response. Response frames are not filtered.
+- `ReplayWindow` implements a 64-bit sliding window: bit 0 is the highest
+  accepted sequence, bit N is `highest - N`; zero is invalid; a newer sequence
+  shifts the bitmap. It is unit-tested (`test_protocol.cpp`) and exercised
+  through the session (`test_transport.cpp`, `test_key_service.cpp`).
+- Because the check precedes dispatch, every command - echo, version, quote
+  and all key-service commands - is covered by the same replay and rollback
+  policy. The window is in-memory only: it resets with the session, and the
+  epoch is what separates transports.
 - A separate, older component in the same repository,
   `pqfirmware::CommandRouter` (`include/pqfirmware/command_router.hpp`,
   `src/command_router.cpp`), drives the mailbox/descriptor ring and has its own
   policy: exactly `last + 1`; a replay (`<= last`) latches a sticky fault; a
   gap is rejected without latching; a zeroize strobe resets the sequence. That
   router is not part of the UART command session.
-
-So the "replay" rules for the UART session, as implemented, are: no replay
-protection at the transport level, plus the quote command's one-shot latch.
-A product that needs transport replay protection would have to wire
-`ReplayWindow` (or equivalent) into the session; that is not done here.
 
 ## 9. Session bring-up
 
@@ -247,23 +285,31 @@ int  pqfw_app_transport_init(const PqcoreEngineApi* engine, PqcoreModule module,
                              u32 image_svn);
 void pqfw_app_transport_feed(const u8* data, u32 length);
 u32  pqfw_app_transport_responses(void);
+void pqfw_app_transport_zeroize(void);
 ```
 
 - `pqfw_app_transport_init` refuses with `kInvalidArgument` when `engine` is
   null, `write` is null, or it was already called. It configures the session
-  writer, builds `QuoteSignerHooks` with algorithm `kLms`, and initializes the
-  session. Initialization errors are returned as the `int` value of the error.
+  writer, builds `QuoteSignerHooks` with algorithm `kLms`, binds the session key
+  service to the engine and the CSP vault, and initializes the session.
+  Initialization errors are returned as the `int` value of the error.
 - `pqfw_app_transport_feed` ignores a null data pointer, otherwise feeds each
   byte to the decoder.
 - `pqfw_app_transport_responses` returns the number of response frames
   produced. It is incremented even when no writer is bound (the null-writer
   test in `tests/unit/test_transport.cpp` expects 1).
+- `pqfw_app_transport_zeroize` zeroizes every key held by the session; it is
+  the reset/tamper hook for the key vault.
 - `CommandSession` is a namespace-scope static in that file; the comment says it
   is constant-initialized static storage with no `.init_array`, guard variable
-  or heap.
-- `CommandSession::initialize` measures `measured_image` as measurement stage
-  `1` when it is non-empty and then seals the log. An empty image leaves the log
-  unsealed and empty, so a quote request then fails with `kInvalidState`.
+  or heap. The command-session key vault's secret bytes are a plain byte array
+  placed in `.csp_ram`; the vault object keeps only metadata and the key
+  service's public-key copies are public data in ordinary RAM.
+- `CommandSession::initialize` registers the key-service commands even when no
+  key service is bound; they then fail closed with `kNotInitialized`. It
+  measures `measured_image` as measurement stage `1` when it is non-empty and
+  then seals the log. An empty image leaves the log unsealed and empty, so a
+  quote request then fails with `kInvalidState`.
 - `CommandSession::configure` binds the writer and the decoder handler. The
   header says "safe to call once", but the code has no guard: calling it again
   rebinds both.
@@ -278,7 +324,7 @@ are deliberately not the pqcore or pqforge_hal ABI values.
 | ---: | --- | --- |
 | 1 | `kInvalidArgument` | bad magic, unknown kind, non-zero reserved, unknown frame kind on encode, null handler, duplicate command id, null engine/writer at transport init |
 | 2 | `kInvalidLength` | frame shorter than 16, declared length does not match the received size, request payload shorter than 2, response buffer too small, malformed quote nonce |
-| 3 | `kOutOfRange` | payload longer than 4096, handler table full |
+| 3 | `kOutOfRange` | payload longer than 24576, handler table full |
 | 4 | `kOverflow` | audit log sequence exhausted |
 | 5 | `kUnsupported` | unsupported frame version |
 | 6 | `kNotInitialized` | quote service or signer not bound |
@@ -294,11 +340,11 @@ are deliberately not the pqcore or pqforge_hal ABI values.
 
 Error mapping by stage:
 
-- `FrameCodec::encode`: unknown kind -> `kInvalidArgument`; payload > 4096 ->
+- `FrameCodec::encode`: unknown kind -> `kInvalidArgument`; payload > 24576 ->
   `kOutOfRange`; output buffer too small -> `kInvalidLength`.
 - `FrameCodec::decode`: size < 16 or size != `12+N+4` -> `kInvalidLength`;
   bad magic, unknown kind or non-zero reserved -> `kInvalidArgument`;
-  version != 1 -> `kUnsupported`; N > 4096 -> `kOutOfRange`; CRC mismatch ->
+  version != 1 -> `kUnsupported`; N > 24576 -> `kOutOfRange`; CRC mismatch ->
   `kCrcMismatch`.
 - `FrameStreamDecoder`: no error return; rejects are counted (see section 4).
 - `CommandRouter::process`: see section 5.
@@ -416,7 +462,7 @@ and a 1292-byte LMS signature.
 ## 14. Security rules
 
 - Every untrusted length is checked before use: payload length against
-  4096 and against the buffer at the header stage, total frame length against
+  24576 and against the buffer at the header stage, total frame length against
   the declared length, command payload against 2 bytes before reading the id,
   quote nonce against exactly 32 bytes.
 - Decoding rejects truncated and extended frames, unknown kinds, non-zero

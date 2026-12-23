@@ -34,9 +34,12 @@ inline constexpr std::size_t kCanaryPageBytes = 4U * 1024U;
 inline constexpr std::uint32_t kMmioWindowBytes = 0x00010000U;
 
 // Transport frame geometry, matching pqforge_hal transport version 1.
+// The payload limit is sized for the largest PQCore C ABI output that a
+// command can return: the 17,088-byte SLH-DSA-128f signature plus the
+// command id and a bounded message.
 inline constexpr std::size_t kFrameHeaderBytes = 12U;
 inline constexpr std::size_t kFrameCrcBytes = 4U;
-inline constexpr std::size_t kMaxPayloadBytes = 4096U;
+inline constexpr std::size_t kMaxPayloadBytes = 0x6000U;
 inline constexpr std::size_t kMaxFrameBytes =
     kFrameHeaderBytes + kMaxPayloadBytes + kFrameCrcBytes;
 

@@ -14,6 +14,7 @@
 
 namespace {
 
+using pqfw::ByteSpan;
 using pqfw::ConstByteSpan;
 using pqfw::Error;
 using pqfw::Result;
@@ -29,7 +30,9 @@ using pqfw::crypto::ServiceId;
 
 void test_key_vault_lifecycle() {
   KeySlotTable table;
-  KeyVault vault(table);
+  std::array<u8, KeyVault::kStorageBytes> storage{};
+  KeyVault vault(table, ByteSpan(storage.data(), storage.size()));
+  PQFW_CHECK(vault.storage_bound());
   std::array<u8, 64> secret{};
   for (usize index = 0U; index < secret.size(); ++index) {
     secret[index] = static_cast<u8>(0xC0U + index);
@@ -45,7 +48,9 @@ void test_key_vault_lifecycle() {
   const Result<ConstByteSpan> stored = vault.secret(handle.value());
   PQFW_CHECK(stored.is_ok() && stored.value().size() == secret.size());
   PQFW_CHECK(stored.is_ok() && stored.value()[0] == secret[0]);
+  PQFW_CHECK(vault.kind(handle.value()).value() == KeyKind::kMlDsa65);
   PQFW_CHECK(vault.secret(handle.value() + 1U).error() == Error::kNotFound);
+  PQFW_CHECK(vault.secret(0U).error() == Error::kInvalidArgument);
 
   // Empty and oversized secrets are refused before a slot is consumed.
   PQFW_CHECK(vault.store(KeyKind::kMlDsa65, ConstByteSpan()).error() ==
@@ -82,11 +87,21 @@ void test_key_vault_lifecycle() {
   for (usize slot = 0U; slot < handles.size(); ++slot) {
     PQFW_CHECK(vault.secret(handles[slot]).error() == Error::kNotFound);
   }
+
+  // Undersized secret storage is refused rather than overrun.
+  std::array<u8, 16> tiny{};
+  KeyVault unbound(table, ByteSpan(tiny.data(), tiny.size()));
+  PQFW_CHECK(!unbound.storage_bound());
+  PQFW_CHECK(unbound
+                 .store(KeyKind::kMlDsa65,
+                        ConstByteSpan(secret.data(), secret.size()))
+                 .error() == Error::kOutOfRange);
 }
 
 void test_pqcore_backend_fail_closed() {
   KeySlotTable table;
-  KeyVault vault(table);
+  std::array<u8, KeyVault::kStorageBytes> storage{};
+  KeyVault vault(table, ByteSpan(storage.data(), storage.size()));
   const pqfw::abi::PqcoreEngineApi null_engine{};
   PqcoreKeyService backend(null_engine, 0U, vault);
   CryptoService service(backend);
@@ -94,28 +109,37 @@ void test_pqcore_backend_fail_closed() {
   std::array<u8, 4096> out{};
   PQFW_CHECK(service
                  .execute(ServiceId::kMlDsa65Keygen, ConstByteSpan(),
-                          pqfw::ByteSpan(out.data(), out.size()))
+                          ByteSpan(out.data(), out.size()))
                  .error() == Error::kNotInitialized);
   std::array<u8, 4> handle{1U, 0U, 0U, 0U};
   PQFW_CHECK(service
                  .execute(ServiceId::kMlDsa65Sign,
                           ConstByteSpan(handle.data(), handle.size()),
-                          pqfw::ByteSpan(out.data(), out.size()))
+                          ByteSpan(out.data(), out.size()))
                  .error() == Error::kNotInitialized);
   PQFW_CHECK(service
                  .execute(ServiceId::kMlDsa65Verify,
                           ConstByteSpan(handle.data(), handle.size()),
-                          pqfw::ByteSpan(out.data(), out.size()))
+                          ByteSpan(out.data(), out.size()))
                  .error() == Error::kNotInitialized);
-  // Unrouted algorithms are a typed refusal, never an approximate result.
   PQFW_CHECK(service
                  .execute(ServiceId::kMlKem768Keygen, ConstByteSpan(),
-                          pqfw::ByteSpan(out.data(), out.size()))
-                 .error() == Error::kUnsupported);
+                          ByteSpan(out.data(), out.size()))
+                 .error() == Error::kNotInitialized);
   PQFW_CHECK(service
                  .execute(ServiceId::kMlDsa87Keygen, ConstByteSpan(),
-                          pqfw::ByteSpan(out.data(), out.size()))
+                          ByteSpan(out.data(), out.size()))
+                 .error() == Error::kNotInitialized);
+  // LMS signing is deferred by the HSS P0 rule and the C ABI has no signer.
+  PQFW_CHECK(service
+                 .execute(ServiceId::kLmsSign, ConstByteSpan(),
+                          ByteSpan(out.data(), out.size()))
                  .error() == Error::kUnsupported);
+  PQFW_CHECK(service
+                 .execute(ServiceId::kKeyExportPublic,
+                          ConstByteSpan(handle.data(), handle.size()),
+                          ByteSpan(out.data(), out.size()))
+                 .error() == Error::kNotFound);
 }
 
 }  // namespace

@@ -25,12 +25,14 @@
 
 #include "pqfw/abi/pqcore_ffi.hpp"
 #include "pqfw/app/attestation_service.hpp"
+#include "pqfw/app/key_service_commands.hpp"
 #include "pqfw/boot/measured_boot.hpp"
 #include "pqfw/boot/pqcore_providers.hpp"
 #include "pqfw/config.hpp"
 #include "pqfw/core/result.hpp"
 #include "pqfw/core/span.hpp"
 #include "pqfw/core/types.hpp"
+#include "pqfw/crypto/pqcore_key_service.hpp"
 #include "pqfw/protocol/command_router.hpp"
 #include "pqfw/protocol/frame_stream.hpp"
 #include "pqfw/protocol/replay_window.hpp"
@@ -53,6 +55,9 @@ struct SessionConfig {
   const QuoteSignerHooks* signer_hooks;  // null: quote fails closed
   ConstByteSpan measured_image;         // hashed into stage 1 when non-empty
   u32 image_svn;
+  // Key commands are always registered; null bindings make them fail closed.
+  crypto::PqcoreKeyService* key_service = nullptr;
+  crypto::KeyVault* key_vault = nullptr;
 };
 
 class CommandSession {
@@ -70,6 +75,7 @@ class CommandSession {
         log_(),
         signer_(),
         attestation_(),
+        key_commands_(),
         responses_(0U),
         replayed_(0U),
         replay_epoch_(0U),
@@ -93,6 +99,8 @@ class CommandSession {
 
   [[nodiscard]] u32 responses() const noexcept { return responses_; }
   [[nodiscard]] bool initialized() const noexcept { return initialized_; }
+  // Zeroizes every key held by the session (reset/tamper path).
+  void zeroize_secrets() noexcept { key_commands_.zeroize_all(); }
   // Transport epoch mixed into the replay token. The frame has no epoch
   // field, so a re-established transport sets it (default 0).
   void set_replay_epoch(u32 epoch) noexcept { replay_epoch_ = epoch; }
@@ -122,6 +130,7 @@ class CommandSession {
   boot::MeasurementLog log_;
   FunctionSigner signer_;
   AttestationService attestation_;
+  KeyServiceCommands key_commands_;
   u32 responses_;
   u32 replayed_;
   u32 replay_epoch_;

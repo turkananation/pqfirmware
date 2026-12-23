@@ -15,6 +15,12 @@ reproduced in this document: `pqforge_hal/register_schema.toml` owns it and
 | CSP | `0x20040000` | 16 KiB | `.csp_ram` (critical security parameters) |
 | CANARY | `0x20044000` | 4 KiB | `.canary` guard page |
 
+The command-session key vault links its secret storage (14,688 bytes,
+`KeyVault::kStorageBytes`) into `.csp_ram`; the vault metadata and the key
+service's public-key copies are not secret and stay in ordinary RAM. Measured
+on the RV32 image: `g_vault_storage` at `_scsp`, `_csp_content_end = _scsp +
+0x3960`, `_ecsp = _scsp + 0x4000`; the public-key table is in `.data`.
+
 ## Stack
 
 - Normative budget: **65,536 bytes (64 KiB)** per the owner-locked roadmap.

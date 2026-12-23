@@ -234,6 +234,13 @@ class CompletionRing final {
 
 enum class AcceleratorStatus : u8 { kReady = 0, kBusy = 1, kFaulted = 2, kOffline = 3 };
 
+// Keccak sponge parameters: rate in bytes and the domain-separation byte
+// (0x06 for SHA3, 0x1F for SHAKE).
+struct KeccakSpongeParams {
+  u32 rate_bytes;
+  u8 domain;
+};
+
 struct AcceleratorCapabilities {
   u16 abi_version;
   u16 family_mask;
@@ -277,11 +284,59 @@ class IKernelAccelerator {
   // 64-bit words. Mirrors PQCore's KeccakAccelerator trait.
   [[nodiscard]] virtual Result<void> keccak_permute(u64* states,
                                                     u32 state_count) noexcept = 0;
+
+  // Keccak sponge over the permutation: absorbs `in`, squeezes `out_len`
+  // bytes. The default is the software sponge built on keccak_permute, so a
+  // backend with a real sponge datapath can override it while the firmware
+  // keeps calling this one interface. A backend without a permutation (the
+  // CSR stub) propagates its typed kUnsupported.
+  [[nodiscard]] virtual Result<void> keccak_sponge(
+      const KeccakSpongeParams& params, const u8* in, usize in_len, u8* out,
+      usize out_len) noexcept;
+
+  // ML-KEM NTT/INTT over one 256-coefficient polynomial modulo q = 3329.
+  // `values` holds 256 coefficients in [0, q). The default has no datapath.
+  [[nodiscard]] virtual Result<void> ntt_mlkem(u16* values, u32 count,
+                                               bool inverse) noexcept {
+    static_cast<void>(values);
+    static_cast<void>(count);
+    static_cast<void>(inverse);
+    return Error::kUnsupported;
+  }
+
+  // ML-DSA NTT/INTT over one 256-coefficient polynomial modulo q = 8380417.
+  // `values` holds 256 signed coefficients. The default has no datapath.
+  [[nodiscard]] virtual Result<void> ntt_mldsa(i32* values, u32 count,
+                                               bool inverse) noexcept {
+    static_cast<void>(values);
+    static_cast<void>(count);
+    static_cast<void>(inverse);
+    return Error::kUnsupported;
+  }
+
   // True only when a real datapath is bound.
   [[nodiscard]] virtual bool available() const noexcept = 0;
 
  protected:
   ~IKernelAccelerator() = default;
+};
+
+// Portable software datapath: the Keccak-f[1600] permutation, the sponge over
+// it and the ML-KEM/ML-DSA NTT. It needs no external library, so the firmware
+// has one kernel interface whether the backend is this, PQCore's software
+// accelerator or the CSR stub.
+class SoftwareKernel final : public IKernelAccelerator {
+ public:
+  SoftwareKernel() noexcept = default;
+  ~SoftwareKernel() = default;
+
+  [[nodiscard]] Result<void> keccak_permute(u64* states,
+                                            u32 state_count) noexcept override;
+  [[nodiscard]] Result<void> ntt_mlkem(u16* values, u32 count,
+                                       bool inverse) noexcept override;
+  [[nodiscard]] Result<void> ntt_mldsa(i32* values, u32 count,
+                                       bool inverse) noexcept override;
+  [[nodiscard]] bool available() const noexcept override { return true; }
 };
 
 // PQCore's SoftwareKeccakAccelerator, reached through a bridge C ABI. When the
@@ -318,12 +373,19 @@ class CsrStubKernel final : public IKernelAccelerator {
   [[nodiscard]] bool available() const noexcept override { return false; }
 };
 
-// Descriptor engine over a kernel: SHA3-256/SHAKE opcodes need the sponge and
-// are not bound by the permutation-only kernel, so they return kUnsupported too.
+// Descriptor engine over a kernel. The sponge and NTT opcodes execute through
+// the kernel interface when a shared-I/O binding is present; without one (or
+// without a datapath) the completion is a typed failure, never a fake answer.
 class SoftwareAccelerator final : public IAccelerator {
  public:
   explicit SoftwareAccelerator(IKernelAccelerator& kernel) noexcept
-      : kernel_(kernel), faulted_(false) {}
+      : kernel_(kernel), mmio_(nullptr), shared_base_(0U), faulted_(false) {}
+
+  // Executes descriptor input/output through the shared-I/O window.
+  SoftwareAccelerator(IKernelAccelerator& kernel, IMmio& mmio,
+                      u32 shared_base) noexcept
+      : kernel_(kernel), mmio_(&mmio), shared_base_(shared_base),
+        faulted_(false) {}
 
   [[nodiscard]] AcceleratorCapabilities capabilities() const noexcept override;
   [[nodiscard]] AcceleratorStatus status() const noexcept override {
@@ -337,7 +399,17 @@ class SoftwareAccelerator final : public IAccelerator {
   }
 
  private:
+  [[nodiscard]] Result<void> run_sponge(const Descriptor& descriptor,
+                                       const KeccakSpongeParams& params,
+                                       u32 output_bytes,
+                                       Completion& completion) noexcept;
+  [[nodiscard]] Result<void> run_ntt(const Descriptor& descriptor,
+                                    bool mldsa, bool inverse,
+                                    Completion& completion) noexcept;
+
   IKernelAccelerator& kernel_;
+  IMmio* mmio_;
+  u32 shared_base_;
   bool faulted_;
 };
 

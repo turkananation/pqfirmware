@@ -67,13 +67,27 @@ Result<void> PqcoreCryptoBackend::execute(ServiceId id, ConstByteSpan in,
     case ServiceId::kMlKem512Keygen:
     case ServiceId::kMlKem768Keygen:
     case ServiceId::kMlKem1024Keygen:
+    case ServiceId::kMlKem512Encaps:
+    case ServiceId::kMlKem768Encaps:
+    case ServiceId::kMlKem1024Encaps:
+    case ServiceId::kMlKem512Decaps:
+    case ServiceId::kMlKem768Decaps:
+    case ServiceId::kMlKem1024Decaps:
     case ServiceId::kMlDsa44Keygen:
     case ServiceId::kMlDsa65Keygen:
     case ServiceId::kMlDsa87Keygen:
+    case ServiceId::kMlDsa44Sign:
     case ServiceId::kMlDsa65Sign:
+    case ServiceId::kMlDsa87Sign:
+    case ServiceId::kMlDsa44Verify:
     case ServiceId::kMlDsa65Verify:
-    case ServiceId::kLmsSign:
+    case ServiceId::kMlDsa87Verify:
+    case ServiceId::kSlhDsaKeygen:
     case ServiceId::kSlhDsaSign:
+    case ServiceId::kSlhDsaVerify:
+    case ServiceId::kKeyExportPublic:
+    case ServiceId::kKeyRelease:
+    case ServiceId::kLmsSign:
     case ServiceId::kTestEcho:
     default:
       return Error::kUnsupported;

@@ -102,6 +102,17 @@ Result<void> CommandSession::initialize(const SessionConfig& config) noexcept {
   if (registered.is_err()) {
     return registered;
   }
+  registered = key_commands_.register_commands(router_);
+  if (registered.is_err()) {
+    return registered;
+  }
+  if (config.key_service != nullptr && config.key_vault != nullptr) {
+    const Result<void> keys_bound =
+        key_commands_.bind(*config.key_service, *config.key_vault);
+    if (keys_bound.is_err()) {
+      return keys_bound;
+    }
+  }
   if (config.signer_hooks != nullptr) {
     signer_.rebind(*config.signer_hooks);
   }
@@ -136,6 +147,17 @@ Result<void> CommandSession::initialize(const SessionConfig& config) noexcept {
 namespace {
 
 pqfw::app::CommandSession g_session;  // constant-initialized static storage
+
+// Secret storage of the command-session key vault. The vault object keeps only
+// metadata; this array is the only place secret bytes live and it is linked
+// into the CSP region. It is a plain byte array, so it is zero-initialized at
+// load time with no dynamic initializer.
+alignas(16) pqfw::u8 g_vault_storage[pqfw::crypto::KeyVault::kStorageBytes]
+    __attribute__((section(".csp_ram")));
+pqfw::crypto::KeySlotTable g_key_slots;
+pqfw::crypto::KeyVault g_key_vault(
+    g_key_slots, pqfw::ByteSpan(g_vault_storage, sizeof(g_vault_storage)));
+pqfw::crypto::PqcoreKeyService g_key_service;
 
 struct SignerBridge {
   pqfw::app::TransportSignFn sign;
@@ -184,13 +206,23 @@ extern "C" int pqfw_app_transport_init(
   g_hooks.sign = (sign == nullptr) ? nullptr : &bridge_sign;
   g_hooks.context = &g_bridge;
 
+  const pqfw::Result<void> keys_bound =
+      g_key_service.bind(*engine, module, g_key_vault);
+  if (keys_bound.is_err()) {
+    return static_cast<int>(keys_bound.error());
+  }
+  // .csp_ram is NOLOAD: never inherit bytes from a previous boot.
+  g_key_vault.scrub();
+
   g_session.configure(write, write_context);
   const pqfw::app::SessionConfig config{
       engine,
       module,
       (sign == nullptr) ? nullptr : &g_hooks,
       pqfw::ConstByteSpan(measured_image, measured_length),
-      image_svn};
+      image_svn,
+      &g_key_service,
+      &g_key_vault};
   const pqfw::Result<void> initialized = g_session.initialize(config);
   if (initialized.is_err()) {
     return static_cast<int>(initialized.error());
@@ -210,3 +242,7 @@ extern "C" void pqfw_app_transport_feed(const pqfw::u8* data,
 extern "C" pqfw::u32 pqfw_app_transport_responses() {
   return g_session.responses();
 }
+
+// Reset/tamper hook: zeroizes every key the session holds. A BSP reset path
+// calls this before requesting the reset.
+extern "C" void pqfw_app_transport_zeroize() { g_session.zeroize_secrets(); }

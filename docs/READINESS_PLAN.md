@@ -11,7 +11,7 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 | --- | --- | --- | --- | --- |
 | 1 | Close the HSS P0 key reuse before any stateful signing ships | pqcore (`pqcore-lms`) | PQCore remediation agent | In remediation |
 | 2 | Finish RV32 ML-DSA binding and record the whole-boot stack; keep LMS/HSS fallback | pqfirmware | PQCore verify at 46,228 B | **Done**: `secure boot: PASS (ML-DSA-65)`, whole boot 46,516 / 65,536 B |
-| 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | Next |
+| 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | **Partial**: firmware done and host-tested; live PQCore roundtrip blocked by PQCore keygen/verify |
 | 4 | Build the first accelerator datapath (Keccak, then NTT) and prove firmware <-> RTL co-simulation in Verilator | pqcore RTL + pqfirmware | PQCore remediation agent releases the tree | Blocked |
 | 5 | Make SIMD selection explicit on host targets and measure it; document RV32 as scalar | pqfirmware + pqcore features | none | Next |
 | 6 | Provision a production root (PUF/OTP, wrapped keys) and reissue trust anchors | pqfirmware + pqfoundry | Secure-element part, PUF characterization | **Software path done** (models + tests); hardware path blocked |
@@ -31,18 +31,58 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
   the whole-boot stack high-water is `0xB5B4` = 46,516 of 65,536 bytes.
 - Keep LMS/HSS as alternative signature algorithms in the image header.
 
-## 3. Key generation and signing service
+## 3. Key generation and signing service - done (host-tested; live PQCore path in `test-pqcore`)
 
-- Route `pqcore_mldsa65/87_keygen`, `pqcore_mldsa65/87_sign`,
-  `pqcore_mlkem768_keygen/encaps/decaps` through the firmware crypto service
-  and the command protocol instead of `kUnsupported`.
-- Every generated key is bound to a typed key-slot handle; no raw pointer
-  escapes.
-- Entropy is declared through the module; failures latch.
-- Zeroize on release, error and reset; add negative tests (bad lengths, wrong
-  slot, tampered ciphertext/signature, entropy failure).
-- Acceptance: an end-to-end command session generates a key, signs, verifies
-  and exports only public data, with the secret never leaving the CSP region.
+- Files: `include/pqfw/crypto/pqcore_key_service.hpp`,
+  `src/crypto/pqcore_key_service.cpp` (`KeyVault` typed handles over
+  caller-supplied CSP storage; `PqcoreKeyService` over the PQCore C ABI),
+  `include/pqfw/app/key_service_commands.hpp`,
+  `src/app/key_service_commands.cpp` (commands `0x0010`-`0x0016`),
+  `include/pqfw/app/command_session.hpp`, `src/app/command_session.cpp`
+  (registration, replay coverage, CSP static), `tests/unit/test_key_service.cpp`,
+  `tests/unit/test_crypto_backend.cpp`, `tests/unit/test_pqcore_binding.cpp`.
+- Routed through the firmware crypto service and the command protocol instead
+  of `kUnsupported`: ML-DSA 44/65/87 keygen/sign/verify, ML-KEM 512/768/1024
+  keygen/encaps/decaps, SLH-DSA-128f keygen/sign/verify, export-public and
+  key-release. LMS/HSS signing stays a typed refusal: PQCore's C ABI exports
+  verification only and the HSS P0 key-reuse remediation has not landed
+  (deferred by policy, not forgotten). FN-DSA and HQC are Rust-crate-only in
+  PQCore with no C ABI export, so firmware cannot reach them; adding them
+  needs new PQCore FFI exports.
+- Every key is a typed key-slot handle. `KeyVault` keeps secret bytes only in
+  the CSP storage the owner supplies (the RV32 command session links a
+  14,688-byte array into `.csp_ram`); `export-public` returns only the stored
+  public key. ML-KEM encaps/decaps shared secrets are stored in the vault and
+  returned as handles, never as bytes.
+- Entropy is declared through the module before each randomized operation; a
+  refused declaration latches the service, zeroizes the vault and refuses all
+  later requests with `kFaultLatched`.
+- Zeroize on release (`key-release`), on error (temporary key/shared-secret
+  buffers on every path; entropy failure zeroizes the vault) and on reset
+  (`pqfw_app_transport_zeroize` / `CommandSession::zeroize_secrets`).
+- Negative tests: bad lengths, unknown handle, wrong-kind handle (a shared
+  secret used as a decapsulation key), tampered signature, tampered
+  ciphertext, entropy failure and replay through the session `ReplayWindow`
+  (the window runs before dispatch, so it covers every new command).
+- Acceptance: `tests/unit/test_key_service.cpp` drives one command session
+  through keygen -> sign -> verify -> export-public and checks that only
+  public data is in a response; `test_pqcore_key_service` runs the same path
+  against the real PQCore engine in `test-pqcore` and records per-op stack.
+- External blocker (PQCore, not firmware): the linked PQCore snapshot fails its
+  own key operations. `pqcore_mldsa65_keygen` returns an error,
+  `pqcore_mldsa65_verify` returns `PQCORE_AUTHENTICATION_FAILED` for a
+  signature made with the matching key, and the pre-existing ML-DSA-65/87 and
+  ML-KEM-768 PCTs plus the attestation ML-DSA signer also fail. The firmware
+  test is neither weakened nor skipped: it asserts the real roundtrip and
+  reports the failure (`test-pqcore` is red until PQCore is fixed). Per-op
+  stack numbers therefore cannot be produced yet; the measurement harness is
+  in `test_pqcore_binding.cpp` and prints them when the operations succeed.
+- Evidence (this host): `make -f Makefile.pqfw test` -> 5405 checks, 0
+  failures; `test-sanitize` -> 5405 checks, 0 failures (ASan/UBSan);
+  `run-firmware-riscv32` -> boot PASS, stack high-water 46,564 of 65,536
+  bytes; `run-firmware-riscv64` -> boot PASS; `check-no-heap` and
+  `check-layers` PASS. `test-pqcore` -> 5466 checks, 9 failures, all from the
+  PQCore blocker above.
 
 ## 4. Accelerator datapath and co-simulation
 
@@ -65,7 +105,7 @@ target feature macros at compile time, and `tests/unit/test_simd.cpp` proves the
 host x86-64 build selects SSE2 or AVX2 by checking the counting kernel's
 `vector_ops > 0` (with the scalar remainder still covering every word).
 RV32IMAC compiles the scalar path: no vector extension exists.
-`make -f Makefile.pqfw test` -> 4459 checks, 0 failures.
+`make -f Makefile.pqfw test` -> 5405 checks, 0 failures.
 
 ## 6. Production root and trust anchors
 

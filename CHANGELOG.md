@@ -27,8 +27,21 @@ and no date is claimed for any entry. The layered firmware reports version
 - Post-boot items 1 and 5-8: RV32 secure boot, measured-boot attestation,
   A/B update with anti-rollback, framed transport and the device lifecycle with
   debug lockdown. (`a24cfd4`)
+- Key generation and signing service: `KeyVault` typed key slots whose secret
+  bytes live only in caller-supplied CSP storage, `PqcoreKeyService` over the
+  PQCore C ABI (ML-DSA 44/65/87, ML-KEM 512/768/1024, SLH-DSA-128f,
+  export-public and release) and command protocol `0x0010`-`0x0016` with
+  replay coverage and entropy latching.
+- Accelerator HAL software datapath: the Keccak sponge (absorb/squeeze over the
+  permutation) and ML-KEM/ML-DSA NTT kernels behind `IKernelAccelerator`, with
+  descriptor execution through the shared-I/O window; the CSR stub keeps
+  returning a typed `kUnsupported`.
 
 ### Changed
+
+- The transport payload bound grew from 4096 to 24576 bytes so one frame can
+  carry the largest PQCore C ABI output (the 17,088-byte SLH-DSA-128f
+  signature).
 
 - The README was rewritten and a documentation index added. (`9a1e460`)
 - The requirements list and the stateful-signature (LMS/XMSS/HSS) storage design
