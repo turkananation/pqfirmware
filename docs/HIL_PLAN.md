@@ -131,6 +131,88 @@ chosen transport), and host the PQForge accelerator window.
   (`docs/FIRMWARE_REQUIREMENTS.md` section 8).
 - Provisioning must burn the initial stateful-signature index and root before
   the run (`FR-STS-12`, planned).
+- The firmware software path (`PufSim`, `SecureElementSim`, `OtpMap`,
+  `boot::Provisioning`) runs in simulation only. On the bench the same APIs
+  must be backed by the real parts below; a bench with models proves the
+  firmware flow, not the silicon.
+
+#### PUF characterization procedure and pass criteria (hardware)
+
+1. Mount the device, power-cycle at least 30 times across the operating
+   temperature range (cold, room, hot) and the two supply corners.
+2. At each power-up, capture the raw SRAM-startup response (never leaving the
+   secure test jig) and reconstruct the root from the helper data.
+3. Estimate the per-boot bit-error rate `p̂` per temperature/voltage point.
+4. Pass criteria (recorded per device in OTP provisioning metadata):
+   - reconstruction succeeds within `R` attempts on every boot of the run;
+   - the worst measured `p̂` keeps `p̂^(R*B)` far below the false-positive
+     budget agreed at provisioning (the one-way OTP fallback is irreversible);
+   - no boot crosses the configured correction threshold;
+   - the helper data is stable (no bit flips in OTP) and the response shows no
+     aging drift beyond the measurement window.
+5. Fail criteria: any reconstruction failure at the nominal point, helper
+   corruption, or a measured `p̂` that would make `R`/`B` exceed the OTP
+   fallback policy. The response is to record the device, not to widen the
+   threshold.
+6. `R`, `B`, the threshold and `p̂` are written to OTP as provisioning
+   metadata; there is no fixed default.
+
+#### OTP provisioning by PQFoundry (hardware)
+
+- PQFoundry owns the burn ceremony and the custody record. The firmware never
+  burns the root/helper, the fallback root or the trust-anchor digest itself
+  in production; it verifies what was burned.
+- Regions per `boot::OtpMap`: root/helper 512 B, 8 domain-floor entries of
+  64 B, 1024 B reserved pool. The provisioning record carries the SVN floor,
+  the PUF `R`/`B`/threshold, the lifecycle and debug-lock state and the
+  attestation height.
+- OTP bits are one-way: a mis-burned word retires the device, so the ceremony
+  verifies the image and the intended values before the first burn.
+
+#### Secure-element procurement requirements (hardware)
+
+- Tamper-resistant part with one monotonic counter range per domain (boot,
+  attestation, signing, recovery, reserved), no reset and no decrement.
+- Mutual authentication with a device-unique symmetric key provisioned in OTP,
+  HMAC challenge-response (the firmware contract is `hal::ISecureElement` and
+  `hal::ISeMac`); SPI transport.
+- Published endurance and a wear strategy; the firmware's block floor must
+  stay below the SE counter at all times.
+- Failure policy: absent, unresponsive, MAC failure or a counter below the OTP
+  floor refuses signing and latches.
+- The part is not selected: procurement is an owner decision.
+
+#### Provisioning ceremony (hardware)
+
+1. Verify the PQFW image header and digest; an invalid image burns nothing.
+2. Enroll the PUF (PQFoundry), burn helper data and the fallback root (or
+   record the OTP-root-only decision).
+3. Record `R`/`B`/threshold and the domain-floor entries.
+4. Burn the trust-anchor digest (public key digest) and the attestation height.
+5. Burn the lifecycle to Provisioned and lock debug before Operational.
+6. Device-side: derive the KEK, load the journal MAC and attestation keys into
+   the vault, export only public data, record the digest chain.
+7. Append the ceremony transcript to the PQFoundry audit chain; custodians
+   under the 3-of-5 policy sign the record.
+
+#### Trust-anchor reissue after the HSS P0
+
+Every multi-level HSS trust anchor must be retired and reissued after the
+`pqcore-lms` HSS P0 fix lands (`docs/READINESS_PLAN.md` item 1). Until then no
+HSS anchor is treated as durable, and the firmware does not enable HSS signing.
+
+#### What must be re-verified on silicon
+
+- PUF stability and helper-data durability over temperature, voltage and aging.
+- OTP one-way behavior and the map boundaries (no overlapping regions).
+- SE counter monotonicity, authentication, rollback latch and endurance.
+- Vault zeroize with per-slot read-back (R2-15) and handle invalidation after
+  reset.
+- Provisioning resume after power loss at every step on the real flash/OTP.
+- No secret in any exported attestation, log or transport frame (challenger
+  re-verifies the public digest only).
+- Whole-boot stack high-water on the final RV32 image (currently 46,516 of
+  65,536 bytes in qemu with ML-DSA).
 
 ### 4.5 Host and instruments
 

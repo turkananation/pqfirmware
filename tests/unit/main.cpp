@@ -106,6 +106,8 @@ void test_accelerator();
 void test_simd_backend_selection();
 // key vault and PQCore crypto backend
 void test_crypto_backend_and_vault();
+// production root provisioning software path
+void test_provisioning();
 // firmware <-> RTL co-simulation (live only in the verilator target)
 void test_verilator_cosim();
 
@@ -213,6 +215,8 @@ int main() {
   test_simd_backend_selection();
 
   test_crypto_backend_and_vault();
+
+  test_provisioning();
 
   test_verilator_cosim();
 

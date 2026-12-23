@@ -385,3 +385,43 @@ not a frozen contract, and nothing here claims eFuse physics or fault-injection
 resistance of the fuse cells themselves. The lifecycle module is not yet wired
 into the RV32 boot flow (qemu has no OTP device); the integration is exercised
 in the host tests.
+
+## 9. Production root provisioning software path - complete (host models)
+
+Status: **software path complete in host simulation; hardware path blocked**
+(see `READINESS_PLAN.md` item 6 and `HIL_PLAN.md` section 4.4).
+
+### What was built
+
+| File | Purpose |
+| --- | --- |
+| `include/pqfw/hal/i_puf.hpp`, `bsp/sim_host/sim_puf.hpp/.cpp` | PUF contract and SRAM-startup model with measured `R`/`B`/threshold config, repetition-code helper data and the one-way fallback latch |
+| `include/pqfw/hal/i_secure_element.hpp`, `bsp/sim_host/sim_secure_element.hpp/.cpp` | SE contract and model: per-domain counters, mutual HMAC auth, persistent store, rollback/floor/auth latches |
+| `include/pqfw/boot/otp_map.hpp`, `src/boot/otp_map.cpp` | One OTP map (512 B root/helper, 8 x 64 B domain floors, 1024 B pool) |
+| `include/pqfw/crypto/hkdf.hpp`, `src/crypto/hkdf.cpp` | HKDF-SHA-256 over an injected HMAC and the label registry |
+| `include/pqfw/boot/provisioning.hpp`, `src/boot/provisioning.cpp` | Resumable provisioning flow and domain-floor binding check |
+| `bsp/common/mmio_otp.hpp/.cpp` | OTP over an MMIO window |
+| `tests/unit/test_provisioning.cpp` | Provisioning, tamper and power-loss matrix |
+
+### Command and observed result
+
+```sh
+make -f Makefile.pqfw test
+# pqfw layered host tests: 4638 checks, 0 failures
+# RESULT: PASS
+```
+
+The flow derives the KEK from the PUF root with HKDF-SHA-256, stores the
+journal MAC and attestation keys in the vault behind typed handles, exports
+only a public digest, burns the provisioning-complete flag and moves the
+lifecycle to Provisioned. Power loss before each of the eight steps resumes on
+the next boot; a device without the flag is unprovisioned, never half-trusted.
+
+### Limits
+
+Host models only: the PUF, SE, OTP and vault are functional models, and the
+MAC/hash are injected deterministic stand-ins (production binds PQCore
+SHA-256/HMAC). No PUF has been characterized and no secure element is
+selected or connected. The RV32 qemu image has no OTP/PUF/SE device, so this
+software path runs on the host; `MmioOtp` is the register adapter a real SoC
+would expose. No hardware, FIPS, CC, EUCC or MISRA claim is made.

@@ -676,3 +676,33 @@ EUCC or MISRA claim is made. The SSE register offsets after 0x038 are
 owner-approved design (2026-12-23), plus the wear registers required by
 resolution 7, but they are not yet in the schema, not implemented, and not
 silicon; every other register offset comes from the schema.
+
+## Hardware path for the production root (software path done, hardware blocked)
+
+The firmware software path (`PufSim`, `SecureElementSim`, `OtpMap`,
+`boot::Provisioning`) is host-tested; no hardware is attached. The production
+path needs, in order:
+
+1. **PUF characterization** - repeat reconstruction across power cycles,
+   temperature and voltage; measure the bit-error rate `p̂`; pass criteria and
+   the `R`/`B` selection are in `docs/HIL_PLAN.md` section 4.4. `R`, `B`, the
+   threshold and `p̂` are provisioning metadata in OTP, never defaults.
+2. **OTP provisioning by PQFoundry** - the burn ceremony writes the PUF helper
+   data (or the OTP fallback root), the domain-floor entries, the lifecycle and
+   debug lock and the trust-anchor digest, each in a region of `boot::OtpMap`.
+   The firmware never burns the production root itself; it verifies the result.
+3. **Secure-element procurement** - per-domain monotonic counters, mutual
+   HMAC authentication with an OTP-provisioned device key, SPI, no reset and no
+   decrement. `hal::ISecureElement`/`hal::ISeMac` is the firmware contract; the
+   part is not selected.
+4. **Provisioning ceremony** - image check first, then PUF/OTP root, then the
+   device-side derivation into the vault, then the public export and audit
+   record; 3-of-5 custodians sign the record.
+5. **Trust-anchor reissue** - every multi-level HSS anchor is retired and
+   reissued after the PQCore HSS P0 remediation (`READINESS_PLAN.md` item 1).
+6. **Silicon re-verification** - PUF stability, OTP one-way boundaries, SE
+   monotonicity/authentication/latch/endurance, vault zeroize with per-slot
+   read-back, provisioning resume after power loss, no secret in any export,
+   and the whole-boot stack high-water.
+
+No hardware, FIPS, CC, EUCC or MISRA claim is made anywhere in this path.

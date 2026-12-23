@@ -14,10 +14,9 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 | 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | Next |
 | 4 | Build the first accelerator datapath (Keccak, then NTT) and prove firmware <-> RTL co-simulation in Verilator | pqcore RTL + pqfirmware | PQCore remediation agent releases the tree | Blocked |
 | 5 | Make SIMD selection explicit on host targets and measure it; document RV32 as scalar | pqfirmware + pqcore features | none | Next |
-| 6 | Provision a production root (PUF/OTP, wrapped keys) and reissue trust anchors | pqfirmware + pqfoundry | Secure-element part, PUF characterization | Partially blocked |
+| 6 | Provision a production root (PUF/OTP, wrapped keys) and reissue trust anchors | pqfirmware + pqfoundry | Secure-element part, PUF characterization | **Software path done** (models + tests); hardware path blocked |
 
 ## 1. HSS P0 (blocking, pqcore)
-
 - Confirmed by probe: one LM-OTS key signed two digests through the public
   signer; the child tree is identical across parent leaves.
 - Approved fix: cache the parent signature in the expanded v1 journal record
@@ -75,6 +74,51 @@ RV32IMAC compiles the scalar path: no vector extension exists.
 - Retire and reissue every multi-level HSS trust anchor after item 1.
 - Provisioning is owned by PQFoundry; the secure-element part and PUF
   characterization are hardware prerequisites.
+
+### Software path (done, host simulation)
+
+| File | Purpose |
+| --- | --- |
+| `include/pqfw/hal/i_puf.hpp`, `bsp/sim_host/sim_puf.hpp/.cpp` | PUF contract and the SRAM-startup model (`PufSim`): per-instance entropy, configurable error rate, repetition-code helper data, reconstruction threshold, R retries and the B-boot one-way fallback latch |
+| `include/pqfw/hal/i_secure_element.hpp`, `bsp/sim_host/sim_secure_element.hpp/.cpp` | SE contract and model (`SecureElementSim`): per-domain monotonic counters, mutual HMAC challenge-response, domain selector, persistent counter store, rollback/floor/auth latches |
+| `include/pqfw/boot/otp_map.hpp`, `src/boot/otp_map.cpp` | `OtpMap`: the single OTP layout (512 B root/helper, 8 x 64 B domain floors, 1024 B reserved pool), claim/enable/read/write, one-way semantics |
+| `include/pqfw/crypto/hkdf.hpp`, `src/crypto/hkdf.cpp` | HKDF-SHA-256 over an injected HMAC and the central label registry |
+| `include/pqfw/boot/provisioning.hpp`, `src/boot/provisioning.cpp` | The resumable provisioning flow and `check_domain_binding` |
+| `bsp/common/mmio_otp.hpp/.cpp` | `hal::IOtp` over an MMIO window (host-tested over `SimMmio`) |
+| `tests/unit/test_provisioning.cpp` | Happy path, power loss at every step, PUF threshold/fallback, SE tamper matrix, domain isolation, OTP one-way, zeroization, public-only export |
+
+Command and observed result:
+
+```sh
+make -f Makefile.pqfw test
+# pqfw layered host tests: 4638 checks, 0 failures
+# RESULT: PASS
+```
+
+The happy path derives the root, KEK, journal MAC key and attestation key,
+stores the two secrets in the vault, exports only a public digest, burns the
+provisioning-complete flag and advances the lifecycle to Provisioned. A power
+loss before each of the eight steps resumes to a complete state on the next
+run; a corrupt or complete store is refused. De-provisioning returns
+`kPolicyDenied` (OTP is one-way).
+
+Honest limits: the PUF, SE, OTP and vault are functional models; the
+HKDF/HMAC and hash are injected, and the host tests use deterministic stand-ins
+that are explicitly not cryptography. The attestation "public key" is a digest
+of a derived seed, not a real certificate chain. The secure element is not
+connected. There is no hardware, FIPS, CC, EUCC or MISRA claim.
+
+### Hardware path (blocked)
+
+- PUF characterization and pass criteria, the PQFoundry OTP provisioning
+  ceremony, secure-element procurement, the provisioning ceremony, HSS trust
+  anchor reissue after item 1, and the silicon re-verification list are
+  documented in `docs/HIL_PLAN.md` section 4.4.
+- Blockers: no secure-element part is selected, no PUF is characterized, and
+  PQCore's HSS P0 remediation (item 1) is still in progress.
+- The RV32 qemu image has no OTP, PUF or secure-element device, so the
+  software path runs on the host only; `MmioOtp` is the register-level adapter
+  a real SoC would expose.
 
 ## Rules
 

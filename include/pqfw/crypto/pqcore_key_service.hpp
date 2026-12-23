@@ -39,6 +39,9 @@ enum class KeyKind : u32 {
   kMlDsa65 = 1,
   kMlDsa87 = 2,
   kMlKem768 = 3,
+  kJournalMac = 4,
+  kKek = 5,
+  kAttestation = 6,
 };
 
 class KeyVault {

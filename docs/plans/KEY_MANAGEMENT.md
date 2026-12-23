@@ -883,3 +883,30 @@ been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The
 key hierarchy above rank 2 is a proposal, not an implemented feature. The host
 models (`SimOtp`, `SimMmio` vault, `SimTamper`, `SimReset`) are functional
 models, not eFuse, PUF or secure-element physics.
+
+## 14. Software path implemented (2026-12-23, host simulation)
+
+The provisioning software path now exists and is tested. It is a model, not
+silicon: no PUF, secure element or OTP hardware is attached.
+
+| Component | Where | What it does |
+| --- | --- | --- |
+| `hal::IPuf` + `PufSim` | `include/pqfw/hal/i_puf.hpp`, `bsp/sim_host/sim_puf.*` | SRAM-startup response from a per-instance seed, configurable bit-error rate, repetition-code helper data, reconstruction threshold, `R` retries and the `B`-boot one-way fallback latch. `PufConfig` has no defaults: `R`, `B`, threshold and noise are measured inputs. |
+| `hal::ISecureElement` + `SecureElementSim` | `include/pqfw/hal/i_secure_element.hpp`, `bsp/sim_host/sim_secure_element.*` | Per-domain monotonic counters (boot, attestation, signing, recovery, reserved), mutual HMAC challenge-response over `hal::ISeMac`, persistent counter store, rollback/OTP-floor/auth-failure latches, no decrement and no reset. |
+| `boot::OtpMap` | `include/pqfw/boot/otp_map.hpp`, `src/boot/otp_map.cpp` | The single OTP layout: 512 B root/helper, 8 x 64 B domain floors, 1024 B reserved pool (two control words hold the claim/enable bitmaps and the provisioning-complete flag). Claim/enable/read/write with one-way semantics. |
+| `bsp::MmioOtp` | `bsp/common/mmio_otp.hpp/.cpp` | `hal::IOtp` over an MMIO window, host-tested over `SimMmio`; the same register contract a real SoC exposes. |
+| `crypto::hkdf_sha256` | `include/pqfw/crypto/hkdf.hpp`, `src/crypto/hkdf.cpp` | HKDF-SHA-256 over an injected HMAC plus the central label registry (`kek`, `journal-mac`, `attestation`, `vault-wrap`, `se-auth`) with a compile-time uniqueness assert. |
+| `boot::Provisioning` | `include/pqfw/boot/provisioning.hpp`, `src/boot/provisioning.cpp` | PUF root (OTP helper, one-way OTP fallback) -> KEK -> journal MAC and attestation keys into the vault -> public digest export -> complete flag -> lifecycle Provisioned. Resumable, idempotent, refuses de-provisioning and refuses after Operational. |
+
+Evidence: `make -f Makefile.pqfw test` -> 4638 checks, 0 failures. The
+provisioning test covers the happy path, power loss before every step, the PUF
+error threshold and OTP fallback, the SE tamper matrix (wrong key, rollback,
+OTP-floor mismatch, invalid domain, unauthenticated access, domain isolation),
+the journal-record floor mismatch (`check_domain_binding`), OTP one-way writes,
+vault zeroization on failure and public-only export.
+
+Limits: the HKDF/HMAC and hash are injected and the host tests use
+deterministic stand-ins that are explicitly not cryptography; the attestation
+public value is a digest of a derived seed, not a certificate chain; the SE is
+not connected. Hardware prerequisites and the characterization/ceremony
+procedure are in `docs/HIL_PLAN.md` section 4.4.
