@@ -46,7 +46,7 @@ invariant 5" (`pqcore/crates/core/pqcore-abi/src/reservation.rs:40-43`).
    counter. The effective floor is their maximum (and never below the journal's
    durable index).
 2. **The OTP block size is per-parameter-set policy recorded in key metadata**
-   (journal header byte 11, `floor_block_log2`), not one global constant. The
+   (journal header byte 14, `floor_block_log2`), not one global constant. The
    existing `kFloorBlockSize = 1024` becomes only a default. Each key's budget
    is computed from height and block size, is capped at 256 bytes, and is
    recorded at provisioning *(R2-3)*.
@@ -114,7 +114,12 @@ Negative:
 
 ## Engineering resolutions (2026-12-23, owner may override)
 
-- The arena is **256 pages** and the secure-element counter remains the exact primary floor; per-set block sizes are chosen so each key's OTP floor fits 256 B, e.g. 16,384-leaf blocks at `h=25` (resolutions 2, 9). Four floored keys plus 144 B non-floor = 1,168 B of 2,048 B.
+- The constrained arena is **256 pages** (the extended profile is 1,280) and
+  the secure-element counter remains the exact primary floor; per-set block
+  sizes are chosen so each key's OTP floor fits 256 B, e.g. 16,384-leaf blocks
+  at `h=25` (resolutions 2, 9). Four floored keys plus 144 B non-floor =
+  1,168 B of 2,048 B *(superseded by the crypto-agility resolution below: OTP
+  is per domain, not per key)*.
 - `h = 25` signs in the extended arena profile (1,280 pages), so a 16,384-leaf block at `h=25` is a real configuration; the constrained profile keeps it verify-only.
 - The SE interface default is SPI with HMAC mutual authentication under an OTP symmetric key; the part needs owner sign-off (resolution 4).
 

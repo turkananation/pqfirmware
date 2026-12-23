@@ -23,11 +23,13 @@ host:
 | ML-DSA-87 verify | 48,392 B | 74% |
 | ML-KEM-1024 keygen | 45,896 B | 70% |
 
-RV32 has its own numbers, measured separately: ML-DSA-65 verify 46,276 B and
-the whole boot 46,532 B (measure build) / 46,516 B (normal build) - 29% of
-the budget in headroom. RV64's whole boot is 1,008 B. Per-op RV32/RV64
-numbers for the remaining algorithms are pending the shim-closure
-measurement.
+RV32 has its own numbers, measured separately: ML-DSA-65 verify 45,284 B,
+ML-DSA-87 verify 47,236 B and the whole boot 48,244 B (`0xBC74`, measurement
+build) / 46,612 B (`0xB614`, normal build) - about 29% of the budget in
+headroom on the normal image. RV64's whole boot is 46,776 B (`0xB6B8`) after
+the shim closure. Per-op RV32/RV64
+numbers for the remaining algorithms are recorded in
+`docs/ALGORITHM_DEMONSTRATION.md` §10.4.
 
 Host numbers are not target numbers, and a measurement is not a budget
 (ADR 0002). But the direction is unambiguous: with one global constant, the
@@ -66,11 +68,11 @@ operation *and the platform*, not of the codebase.
 
 | Platform | Declared budget | Measured worst case | Evidence |
 | --- | ---: | ---: | --- |
-| `qemu_riscv32` | 65,536 B | whole boot 46,532 B; ML-DSA-65 verify 46,276 B | `run-firmware-riscv32` |
-| `qemu_riscv64` | 65,536 B | whole boot 1,008 B | `run-firmware-riscv64` |
+| `qemu_riscv32` | 65,536 B | whole boot 46,612 B (normal) / 48,244 B (measurement); ML-DSA-65 verify 45,284 B; ML-DSA-87 verify 47,236 B | `run-firmware-riscv32` |
+| `qemu_riscv64` | 65,536 B | whole boot 46,776 B | `run-firmware-riscv64` |
 | `qemu_arm_mps2` | 65,536 B | boot verified; exact figures in `docs/PLATFORMS.md` | ARM boot run |
 | `host_sim` (x86-64) | 65,536 B today; may be raised to the measured worst op plus margin | ML-DSA-87 keygen 228,040 B (over today) | `docs/ALGORITHM_DEMONSTRATION.md` |
-| RV32/RV64 shim closure (FN-DSA, HQC, ML-KEM, ML-DSA, SLH-DSA) | pending | pending | shim-closure measurements |
+| RV32/RV64 shim closure (FN-DSA, HQC, ML-KEM, ML-DSA, SLH-DSA) | 65,536 B (over-budget operations refused) | per-operation figures in `docs/ALGORITHM_DEMONSTRATION.md` §10.4 | `run-firmware-riscv32-measure`, `run-firmware-riscv64-measure` |
 
 ## Consequences
 
@@ -98,7 +100,8 @@ operation *and the platform*, not of the codebase.
 
 ## Open items
 
-- The declared value for `host_sim` and every per-op RV32/RV64 number for
-  FN-DSA, HQC, ML-KEM, ML-DSA and SLH-DSA are pending the shim-closure run.
+- The declared value for `host_sim` is still pending. The per-op RV32/RV64
+  numbers for FN-DSA, HQC, ML-KEM, ML-DSA and SLH-DSA are now recorded in
+  `docs/ALGORITHM_DEMONSTRATION.md` §10.4.
 - The secure-element part's bus/address decision does not change this ADR,
   but the SE does not count toward the stack budget.

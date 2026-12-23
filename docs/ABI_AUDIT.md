@@ -16,6 +16,16 @@ Status: read-only source audit, 2026-12-23. No repository was modified and no
 cargo/make build was run. Every claim below is from source reading with
 `file:line` evidence. No FIPS, CC, EUCC, MISRA or silicon claim is made.
 
+**Current-state corrections (same day, later checkouts).** pqforge_hal
+`86799c4` and the pqfirmware shim-closure merge `334c909` moved several counts
+in this audit: pqforge_hal now exports 18 C functions (12 + typed OTP/SE),
+pqfoundry 13 (image verify exported), pqverify 11 (`push_trace_line_n`
+exported), and pqfirmware has 28 `ServiceId`s with a 40-member PQCore engine
+mirror. The SE register block now exists in the reserved window at
+0x008-0x020, `KEY_VAULT_DATA` is write-only, and `RESERVED_MAGIC` plus the
+status registers are read-only. Inline notes mark each corrected item; the
+uncorrected prose is the audit-time snapshot.
+
 Skills applied: `rust-ffi`, `abi-and-calling-conventions`, `karpathy-coding`
 (surgical scope, no speculative abstraction, surface tradeoffs).
 
@@ -130,10 +140,12 @@ descriptor because it lives in `pqcore-abi` and is not re-exported by
 
 ### 3.2 pqforge_hal
 
-**Counts:** 12 C functions in `include/pqforge_hal.h`, all defined in
+**Counts:** 18 C functions in `include/pqforge_hal.h` (12 accelerator plus
+`pqforge_otp_read`/`_burn` and `pqforge_se_counter_read`/`_advance`/
+`_set_otp_floor`/`_status`), all defined in
 `crates/pqforge-hal-ffi/src/ffi.rs`. No other `no_mangle` in the repo.
 Crate types: `cdylib`/`staticlib` via the FFI crate; register contract is a
-generated C++ header (417 lines) plus a Rust mirror
+generated C++ header (457 lines) plus a Rust mirror
 (`crates/pqforge-hal-regs/src/generated.rs`).
 
 | Symbol | Evidence | Bound behaviour |
@@ -146,28 +158,29 @@ generated C++ header (417 lines) plus a Rust mirror
 | `pqforge_accelerator_ring_push` / `_ring_pop` / `_ring_len` | `pqforge_hal.h:266,277,287`; `ffi.rs:148-149,171-172,191-192` | SPSC ring |
 | `pqforge_accelerator_zeroize` | `pqforge_hal.h:292`; `ffi.rs:205-206` | key-vault zeroize |
 | `pqforge_accelerator_shared_io_write` / `_read` | `pqforge_hal.h:302,315`; `ffi.rs:216-217,247-248` | host-visible shared I/O |
+| `pqforge_otp_read` / `_burn` | `ffi.rs` (86799c4) | bounds-checked, one-way, claim+enable gated |
+| `pqforge_se_counter_read` / `_advance` / `_set_otp_floor` / `_status` | `ffi.rs` (86799c4) | five domains, monotonic, sticky rollback latch |
 
-**Register contract** (`include/pqforge_hal_regs.hpp:69-259`): one 64 KiB
-window with CSR, mailbox, instruction RAM, shared I/O, key vault and reserved
-windows (`:69-88`); OTP is a raw 2 KiB array in the reserved window
-(`:280-282`, `ReservedBlock.otp`, `:387-396`). There are **no secure-element
-registers and no domain-floor registers** in the schema; the only OTP consumer
-is the raw `otp` array.
+**Register contract** (`include/pqforge_hal_regs.hpp`): one 64 KiB window with
+CSR, mailbox, instruction RAM, shared I/O, key vault and reserved windows
+(`:69-88`); the reserved window holds a secure-element register block at
+0x008-0x020 (`SE_STATUS`, `SE_DOMAIN`, `SE_COUNTER`, `SE_COUNTER_TARGET`,
+`SE_OTP_FLOOR`, `SE_OTP_FLOOR_VALUE`, `SE_ERROR`) and the raw 2 KiB OTP array at
+0x800 (`kOtpOffset` `:306-307`, `ReservedBlock.otp` `:424-436`). There are **no
+domain-floor registers** in the schema; the domain floors live in the firmware
+`OtpMap` (OTP words 128-255).
 
-**Register-contract inconsistencies found:**
-- `KEY_VAULT_DATA` is documented "Write-only key material register"
-  (`pqforge_hal_regs.hpp:203-204`) but generated as `Access::ReadWrite`
-  (`:205`).
-- `RESERVED_MAGIC` is documented "Read-only window magic value"
-  (`:224-225`) but generated as `Access::ReadWrite` (`:226`).
-- `CSR_STATUS` and `MAILBOX_STATUS` are `ReadWrite` (`:108`, `:179`) although
-  they carry hardware status; policy should be explicit (RO or W1C per bit).
+**Register-contract inconsistencies found (fixed in 86799c4):**
+- `KEY_VAULT_DATA` is now `Access::WriteOnly` (`:205`).
+- `RESERVED_MAGIC` is now `Access::ReadOnly` (`:226`).
+- `CSR_STATUS` and `MAILBOX_STATUS` are now `Access::ReadOnly` (`:108`, `:179`).
 
 ### 3.3 pqfoundry
 
-**Counts:** 11 C functions in `include/pqfoundry.h`, all defined in
-`crates/pqfoundry-ffi/src/ffi.rs`. Two high-value crates have **no C ABI**:
-`pqfoundry-image` (image validation) and `pqfoundry-device` (provisioning).
+**Counts:** 13 C functions in `include/pqfoundry.h`, all defined in
+`crates/pqfoundry-ffi` (`ffi.rs` for the ceremony; `image.rs` for image
+verification). The `pqfoundry-device` crate (provisioning) has **no C ABI**;
+`pqfoundry-image` is now reachable through `pqfoundry_image_verify*`.
 
 | Symbol | Evidence |
 | --- | --- |
@@ -179,6 +192,7 @@ is the raw `otp` array.
 | `pqfoundry_ceremony_finalize` (callback verifier) | `pqfoundry.h:327`; `ffi.rs:248-249` |
 | `pqfoundry_ceremony_policy` | `pqfoundry.h:339`; `ffi.rs:283-284` |
 | `pqfoundry_ceremony_audit_verify` / `_audit_digest` | `pqfoundry.h:345,354`; `ffi.rs:307-308,319-320` |
+| `pqfoundry_image_verify` / `_verify_signature` | `pqfoundry.h:393,413`; `pqfoundry-ffi/src/image.rs:40,73` |
 
 **Types:** `pqfoundry_error_t`, `pqfoundry_ceremony_t` (u64),
 `pqfoundry_approval_t` (116 B), `pqfoundry_verify_fn` callback,
@@ -196,7 +210,7 @@ is the raw `otp` array.
 
 ### 3.4 pqverify
 
-**Counts:** 10 C functions in `include/pqverify.h`, all in
+**Counts:** 11 C functions in `include/pqverify.h`, all in
 `crates/pqverify-ffi/src/ffi.rs`. No cargo feature gates.
 
 | Symbol | Evidence |
@@ -206,6 +220,7 @@ is the raw `otp` array.
 | `pqverify_engine_push` (checkpoint pair) | `pqverify.h:337`; `ffi.rs:92-93` |
 | `pqverify_engine_push_trace_record` | `pqverify.h:359`; `ffi.rs:120-121` |
 | `pqverify_engine_push_trace_line` | `pqverify.h:379`; `ffi.rs:146-147` |
+| `pqverify_engine_push_trace_line_n` | `pqverify.h`; `ffi.rs` (V-1 implemented) |
 | `pqverify_engine_finish` / `_digest` | `pqverify.h:393,406`; `ffi.rs:166-167,185-186` |
 | `pqverify_sha3_256` | `pqverify.h:420`; `ffi.rs:205-206` |
 
@@ -219,41 +234,46 @@ denylist (`docs/pqtrace.md:1-80`; `pqtrace.rs:31`, `SECRET_FIELD_NAMES`).
 
 ### 3.5 pqfirmware
 
-**Counts:** 3 ABI headers; 14 `ServiceId`s; a 26-function PQCore engine
-mirror; a 5-function PQFoundry mirror; 9 Rust staticlib exports; 7 app-facing
+**Counts:** 4 ABI headers; 28 `ServiceId`s; a 40-member PQCore engine
+mirror; a 5-function PQFoundry mirror; Rust staticlib exports (2 from the
+accelerator bridge plus the shim's C ABI mirror: 38 `pqcore_*` symbols and 7
+`pqfw_*` helpers measured in the RV64 archive); 8 app-facing
 C entry points.
 
 #### ABI headers
 
 | Header | Content | Evidence |
 | --- | --- | --- |
-| `include/pqfw/abi/pqcore_ffi.hpp` | Hand-maintained mirror of `pqcore.h`: 12 status codes, ABI version, 4 state values, 5 entropy classes, all key/signature size constants, 5 types, `extern "C"` declarations of **26** pqcore functions, the `PqcoreEngineApi` table (26 members), and static asserts against `pqcore.h` under `PQFW_ABI_HAVE_PQCORE` | `:29-110`, `:114-185`, `:190-217`, `:219-347` |
+| `include/pqfw/abi/pqcore_ffi.hpp` | Hand-maintained mirror of `pqcore.h`: 12 status codes, ABI version, 4 state values, 5 entropy classes, all key/signature size constants, 5 types, `extern "C"` declarations of **40** pqcore functions, the `PqcoreEngineApi` table (40 members), and static asserts against `pqcore.h` under `PQFW_ABI_HAVE_PQCORE` | `:29-110`, `:114-185`, `:190-217`, `:250-388` |
+| `include/pqfw/abi/pqcore_shim.h` | The one symbol the no_std shim needs from the firmware: `pqfw_entropy_fill` | `:1-45` |
 | `include/pqfw/abi/pqfoundry_wire.hpp` | Mirror of `pqfoundry.h`: 16 status codes, ABI/digest/state constants, 6 types, `extern "C"` declarations of **5** functions (`abi_version`, `ceremony_create`, `_destroy`, `_begin`, `_submit`) and layout asserts | `:22-107`, `:109-181` |
 | `include/pqfw/abi/pqforge_hal_regs.hpp` | Namespace alias of the vendored generated register header plus structural asserts | `:16-66` |
 
-Engine-mirror gap vs `pqcore.h` (40 functions): missing
-`pqcore_module_integrity_check_embedded`, `pqcore_module_reseed`,
-`pqcore_mldsa44_*` (3), `pqcore_mlkem512_*` (3), `pqcore_mlkem1024_*` (3),
-`pqcore_slhdsa128f_*` (3) - 14 missing, 26 mirrored.
+Engine-mirror gap vs `pqcore.h`: none in the C++ mirror - all 40 functions are
+declared and the engine table has 40 members. The no_std shim exports 38 of
+them (`pqcore_module_integrity_check_embedded` and `pqcore_module_reseed` are
+not exported).
 
 #### Service table (`ServiceId`, u16)
 
-`include/pqfw/crypto/crypto_service.hpp:21-37`:
-`kSha256 0x0001`, `kRandomBytes 0x0002`, `kSha3_256 0x0003`,
-`kMlKem512Keygen 0x0101`, `kMlKem768Keygen 0x0102`, `kMlKem1024Keygen 0x0103`,
-`kMlDsa44Keygen 0x0201`, `kMlDsa65Keygen 0x0202`, `kMlDsa87Keygen 0x0203`,
-`kMlDsa65Sign 0x0212`, `kMlDsa65Verify 0x0213`, `kLmsSign 0x0301`,
-`kSlhDsaSign 0x0401`, `kTestEcho 0x7F01`.
-Approved classification: `:41-61`; deterministic classification: `:64-84`.
+`include/pqfw/crypto/crypto_service.hpp:21-58` (28 IDs):
+`kSha256 0x0001`, `kRandomBytes 0x0002`, `kSha3_256 0x0003`;
+ML-KEM `0x0101-0x0103` keygen, `0x0111-0x0113` encaps, `0x0121-0x0123`
+decaps; ML-DSA `0x0201-0x0203` keygen, `0x0211-0x0213` sign, `0x0221-0x0223`
+verify; `kLmsSign 0x0301`; `kSlhDsaKeygen 0x0400`, `kSlhDsaSign 0x0401`,
+`kSlhDsaVerify 0x0402`; `kKeyExportPublic 0x0500`, `kKeyRelease 0x0501`;
+`kTestEcho 0x7F01`.
+Approved classification: `:61-96`; deterministic classification: `:98-...`.
 
-Binding state:
+Binding state (current tree):
 - `PqcoreCryptoBackend` binds SHA-256, SHA3-256, random bytes
   (`src/crypto/pqcore_backend.cpp:16-66`); every other ID returns
   `kUnsupported` (`:67-80`).
-- `PqcoreKeyService` binds ML-DSA-65 keygen/sign/verify only
-  (`src/crypto/pqcore_key_service.cpp:124-146`, implementations `:149-258`);
-  ML-KEM-768, ML-DSA-87, SLH-DSA and LMS are explicitly refused
-  (`:134-144`).
+- `PqcoreKeyService` dispatches ML-DSA 44/65/87 keygen/sign/verify, ML-KEM
+  512/768/1024 keygen/encaps/decaps, SLH-DSA-128f keygen/sign/verify, key
+  export-public and key release (`src/crypto/pqcore_key_service.cpp:342-392`);
+  `kLmsSign` is still refused, and the sha/random/echo IDs fall through to
+  `kUnsupported` in this service.
 - `TestEchoBackend` implements `kTestEcho` (`src/crypto/crypto_service.cpp:28-40`),
   non-approved (`crypto_service.hpp:57-58`).
 
@@ -310,10 +330,14 @@ backend; **FW-GAP** = pqcore export exists, firmware service/binding missing;
 | SHA3-256 | `pqcore_module_sha3_256` (`ffi.rs:470`) | `kSha3_256` | bound (`pqcore_backend.cpp:34-51`) | **ENABLED** |
 | Keccak permutation | **none** in pqcore C ABI | none | host-only `pqfw_pqcore_keccak_permute` (`accelerator.cpp:8-12,429-439`) | **NEW-ABI** |
 
-Roll-up of the 26-item list (SHA3/Keccak counted once): 4 fully enabled
-(ML-DSA-65 ×3, test echo); 1 half-enabled (SHA3-256 yes, Keccak no); 18 are
-already in pqcore's C ABI but gated in firmware; 3 need new ABI work (LMS
-sign, public-key export, key release). LMS sign is blocked by HSS P0.
+Roll-up of the 26-item list (SHA3/Keccak counted once), audit-time snapshot:
+4 fully enabled (ML-DSA-65 ×3, test echo); 1 half-enabled (SHA3-256 yes,
+Keccak no); 18 are already in pqcore's C ABI but gated in firmware; 3 need new
+ABI work (LMS sign, public-key export, key release). LMS sign is blocked by
+HSS P0. In the current tree (pqfirmware `334c909`) the firmware service layer
+routes every row except LMS sign: ML-DSA 44/65/87, ML-KEM 512/768/1024,
+SLH-DSA-128f, key export-public and key release all have `ServiceId`s and
+dispatch cases. Keccak still has no pqcore C ABI export.
 
 ---
 
@@ -335,24 +359,24 @@ sign, public-key export, key release). LMS sign is blocked by HSS P0.
 - Real gap: `pqverify_engine_push_trace_line` takes a NUL-terminated
   `const char *` (`pqverify.h:379-382`) and does `CStr::from_ptr`
   (`pqverify-ffi/src/ffi.rs:393`) **before** the 4096-byte bound is applied.
-  A non-terminated buffer is an out-of-bounds read. Propose a bounded variant
-  (§6, V-1).
+  A non-terminated buffer is an out-of-bounds read. The bounded variant V-1
+  (`pqverify_engine_push_trace_line_n`) has since been exported; the old
+  symbol remains the unsafe entry point.
 
 ### 5.2 pqfoundry for image validation and ceremony/provisioning
 
-- **Image validation exists but is not reachable from C.**
-  `pqfoundry-image::verify_image` / `verify_image_signature`
-  (`crates/pqfoundry-image/src/lib.rs:307,360`) parse the 256-byte PQFW header
-  and verify ML-DSA-65/87 or LMS/HSS through pqcore path crates
-  (`lib.rs:1-30`). `pqfoundry-ffi` exposes only the ceremony handle
-  (`pqfoundry-ffi/src/lib.rs:12-19`). Firmware's own C++ `ImageVerifier`
-  (`include/pqfw/boot/image_verifier.hpp:72-89`) is separate - two
-  independent validators, no shared ABI.
+- **Image validation is now reachable from C.** `pqfoundry-image::verify_image`
+  / `verify_image_signature` (`crates/pqfoundry-image/src/lib.rs:307,360`)
+  parse the 256-byte PQFW header and verify ML-DSA-65/87 or LMS/HSS through
+  pqcore path crates (`lib.rs:1-30`); the D-1/D-2 exports wrap them
+  (`pqfoundry-ffi/src/image.rs:40,73`). Firmware's own C++
+  `ImageVerifier` (`include/pqfw/boot/image_verifier.hpp:72-89`) is separate -
+  two independent validators, no shared ABI.
 - **Ceremony is fully exposed in pqfoundry, partially bound in firmware.**
-  `pqfoundry.h` has 11 functions; the firmware mirror declares 5
+  `pqfoundry.h` has 13 functions; the firmware mirror declares 5
   (`pqfw/abi/pqfoundry_wire.hpp:98-107`). Missing in firmware: `_state`,
   `_transcript_digest`, `_finalize`, `_policy`, `_audit_verify`,
-  `_audit_digest`.
+  `_audit_digest`, `_image_verify`, `_image_verify_signature`.
 - **Provisioning has no C ABI.** `pqfoundry-device` owns PUF enrollment,
   simulated OTP, the reserve-burn-commit index, CSR template and
   `ProvisioningAgent` (`pqfoundry-device/src/lib.rs:40-44`), but nothing is
@@ -368,28 +392,32 @@ sign, public-key export, key release). LMS sign is blocked by HSS P0.
 
 ### 5.3 pqforge_hal for OTP / SE / domain-floor registers
 
-- **OTP:** the register schema exposes only a raw 2 KiB byte array
-  (`register_schema.toml:365-371`; `pqforge_hal_regs.hpp:280-282,387-396`).
-  There is no typed read/burn ABI. The firmware reaches OTP through
-  `IMmio` (`pqfirmware/bsp/common/mmio_otp.cpp:5-32`) with its own one-way
-  enforcement. `pqforge_hal` therefore cannot enforce the one-way rule it
-  documents.
-- **Secure element:** no SE registers exist in the schema at all. The
-  firmware SE contract needs per-domain monotonic counters, mutual-auth
-  nonces/MACs, OTP floors and rollback status
+- **OTP:** the register schema exposes the raw 2 KiB byte array at reserved
+  0x800 (`register_schema.toml:427-434`; `pqforge_hal_regs.hpp:306-307,
+  424-436`), and since 86799c4 also typed, bounds-checked, one-way
+  `pqforge_otp_read`/`_burn` exports gated on claim+enable. The firmware also
+  reaches OTP through `IMmio` (`pqfirmware/bsp/common/mmio_otp.cpp:5-32`)
+  with its own one-way enforcement; the one-way rule is no longer
+  unenforceable at the HAL.
+- **Secure element:** the schema now has an SE register block in the reserved
+  window at 0x008-0x020 (`SE_STATUS`, `SE_DOMAIN`, `SE_COUNTER`,
+  `SE_COUNTER_TARGET`, `SE_OTP_FLOOR`, `SE_OTP_FLOOR_VALUE`, `SE_ERROR`) with
+  five domains. The firmware SE contract needs per-domain monotonic counters,
+  mutual-auth nonces/MACs, OTP floors and rollback status
   (`pqfirmware/include/pqfw/hal/i_secure_element.hpp:20-87`), currently served
-  by a host simulation (`bsp/sim_host/sim_secure_element.cpp`). There is also
-  no free address space in the 64 KiB accelerator window - all six windows are
-  allocated (`pqforge_hal_regs.hpp:69-88`). An SE register block needs a new
-  MMIO region or a different peripheral.
+  by a host simulation (`bsp/sim_host/sim_secure_element.cpp`). There is still
+  no free 4 KiB window in the 64 KiB accelerator map
+  (`pqforge_hal_regs.hpp:69-88`), but the block fits the reserved window, so
+  no new MMIO region was needed; the SE peripheral and its bus/part remain
+  open.
 - **Domain floors:** they live in OTP words 128-255 owned by the firmware
   `OtpMap` (`pqfirmware/include/pqfw/boot/otp_map.hpp:7-16,33-57,90-108`).
   The HAL has no typed view of them. Keeping `OtpMap` as the sole owner is
   simpler than duplicating the layout in the HAL; if the HAL must own it, add
   region metadata generated from one schema, not a second hand-written map.
-- **Fix now (no new ABI):** `KEY_VAULT_DATA` must be write-only and
+- **Fixed in 86799c4 (no new ABI):** `KEY_VAULT_DATA` is write-only and
   `RESERVED_MAGIC` read-only in the schema/generated headers
-  (`pqforge_hal_regs.hpp:204-205,225-226`).
+  (`pqforge_hal_regs.hpp:205,226`).
 
 ---
 
@@ -401,7 +429,7 @@ style (`#[unsafe(no_mangle)] pub unsafe extern "C" fn`, `repr(C)` mirrors,
 
 ### P0 - correct/urgent, no HSS dependency
 
-#### H-1 `pqforge_otp_read` (pqforge_hal) - APPROVE
+#### H-1 `pqforge_otp_read` (pqforge_hal) - APPROVE (implemented in 86799c4)
 ```rust
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pqforge_otp_read(
@@ -417,7 +445,7 @@ pub unsafe extern "C" fn pqforge_otp_read(
   `word_index < OTP_BYTES/4`.
 - HSS P0: no.
 
-#### H-2 `pqforge_otp_burn` (pqforge_hal) - APPROVE WITH POLICY
+#### H-2 `pqforge_otp_burn` (pqforge_hal) - APPROVE WITH POLICY (implemented in 86799c4)
 ```rust
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pqforge_otp_burn(
@@ -434,7 +462,7 @@ pub unsafe extern "C" fn pqforge_otp_burn(
   Bits can only go 0→1.
 - HSS P0: no.
 
-#### H-3 `pqforge_se_counter_read` / H-4 `pqforge_se_counter_advance` / H-5 `pqforge_se_set_otp_floor` / H-6 `pqforge_se_status` (pqforge_hal) - APPROVE AFTER REGISTER BLOCK
+#### H-3 `pqforge_se_counter_read` / H-4 `pqforge_se_counter_advance` / H-5 `pqforge_se_set_otp_floor` / H-6 `pqforge_se_status` (pqforge_hal) - APPROVE AFTER REGISTER BLOCK (implemented in 86799c4)
 ```rust
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pqforge_se_counter_read(
@@ -460,7 +488,7 @@ pub unsafe extern "C" fn pqforge_se_status(
 
 ### P1 - unblock the owner's service list
 
-#### F-1 Extend `PqcoreEngineApi` by 14 members (pqfirmware) - APPROVE
+#### F-1 Extend `PqcoreEngineApi` by 14 members (pqfirmware) - APPROVE (implemented: the table now has 40 members)
 Add: `module_integrity_check_embedded`, `module_reseed`, `mldsa44_keygen/sign/verify`,
 `mlkem512_keygen/encaps/decaps`, `mlkem1024_keygen/encaps/decaps`,
 `slhdsa128f_keygen/sign/verify`.
@@ -470,7 +498,7 @@ Add: `module_integrity_check_embedded`, `module_reseed`, `mldsa44_keygen/sign/ve
   keep failing closed (existing null checks).
 - HSS P0: no.
 
-#### F-2 New firmware `ServiceId`s (pqfirmware) - APPROVE
+#### F-2 New firmware `ServiceId`s (pqfirmware) - APPROVE (implemented: 28 IDs)
 Proposed values (owner to confirm numbering):
 `kMlKem512Encaps 0x0104`, `kMlKem512Decaps 0x0105`,
 `kMlKem768Encaps 0x0106`, `kMlKem768Decaps 0x0107`,
@@ -524,7 +552,7 @@ pub unsafe extern "C" fn pqcore_module_shake128(
   before any pointer dereference (existing style).
 - HSS P0: no.
 
-#### D-1 `pqfoundry_image_verify` / D-2 `pqfoundry_image_verify_signature` (pqfoundry) - APPROVE
+#### D-1 `pqfoundry_image_verify` / D-2 `pqfoundry_image_verify_signature` (pqfoundry) - APPROVE (implemented)
 ```rust
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pqfoundry_image_verify(
@@ -549,7 +577,8 @@ algorithm: u8, reserved: [u8; 3] }`.
 - Enables: ATE-side validation of the same 256-byte PQFW image the firmware
   boots, using the already-written `pqfoundry-image` (`lib.rs:307,360`).
 - Risk: signature verification uses ML-DSA/LMS through pqcore path crates;
-  no secret leaves; stack cost on RV32 for ML-DSA verify is the known 46,228 B.
+  no secret leaves; the RV32 shim measures ML-DSA-65 verify at 45,284 B and
+  ML-DSA-87 at 47,236 B (`ALGORITHM_DEMONSTRATION.md` §10.4).
   `image_len` must be bounds-checked against the header's `image_size`.
 - HSS P0: no (verify only).
 
@@ -578,7 +607,7 @@ pub unsafe extern "C" fn pqcore_mlkem768_export_public(
   should store the 1952-2592-byte public key returned at keygen instead (public
   data, can live outside the CSP region).
 
-#### V-1 `pqverify_engine_push_trace_line_n` (pqverify) - APPROVE
+#### V-1 `pqverify_engine_push_trace_line_n` (pqverify) - APPROVE (implemented)
 ```c
 int32_t pqverify_engine_push_trace_line_n(
     struct pqverify_engine_t *engine,
@@ -681,9 +710,9 @@ pub unsafe extern "C" fn pqcore_lms_sign(
 7. **Raw OTP reads of root/helper, device key, or PUF secret regions; raw SE
    device key; PUF secret.** Only public OTP regions and counters may be read
    out.
-8. **Key-vault register reads.** `KEY_VAULT_DATA` must be write-only at the
-   register level; the generated `Access::ReadWrite` (`pqforge_hal_regs.hpp:205`)
-   is a leak hazard for staged key material.
+8. **Key-vault register reads.** `KEY_VAULT_DATA` is now `Access::WriteOnly`
+   in the generated header (`pqforge_hal_regs.hpp:205`); the earlier
+   `Access::ReadWrite` leak hazard is fixed.
 9. **Secrets through the shared-I/O window.** The register contract says
    "No secrets may be stored here" (`pqforge_hal_regs.hpp:80-81`); the C ABI
    cannot enforce it. Policy + tests must.
@@ -731,7 +760,7 @@ Grouped by family; every symbol is named.
 | `accelerator_ring_push`, `_ring_pop`, `_ring_len` | keep | Bounded SPSC ring |
 | `accelerator_zeroize` | keep | Key-vault zeroize |
 | `accelerator_shared_io_write`, `_read` | **risk** | Host-visible window; ABI cannot prevent secret staging |
-| Register constants (`KEY_VAULT_DATA`, `RESERVED_MAGIC`) | **risk/fix** | Access attributes contradict documented semantics (`pqforge_hal_regs.hpp:204-205,225-226`) |
+| Register constants (`KEY_VAULT_DATA`, `RESERVED_MAGIC`) | keep (fixed in 86799c4) | `KEY_VAULT_DATA` is WriteOnly and `RESERVED_MAGIC` ReadOnly (`pqforge_hal_regs.hpp:205,226`) |
 
 ### pqfoundry (11)
 
@@ -765,20 +794,18 @@ Grouped by family; every symbol is named.
 
 ## 9. Additional findings (not ABI-count items)
 
-1. **KeyVault static footprint exceeds the CSP region.** `kSlots = 4`,
-   `kMaxSecretBytes = 4896` (`pqcore_key_service.hpp:49-50`) →
-   `4 × 4896 = 19,584` bytes of secret storage alone (plus metadata), while
-   the dedicated CSP region is 16 KiB (`pqfirmware/include/pqfw/config.hpp:28`).
-   The header says the vault is placed in the CSP region
-   (`pqcore_key_service.hpp:8-9`). This does not fit. Reduce slots, split
-   the vault, or re-budget the region before enabling ML-DSA-87 secrets.
+1. **KeyVault static footprint now fits the CSP region.** `kSlots = 3`,
+   `kMaxSecretBytes = 4896` (`pqcore_key_service.hpp:118-121`) →
+   `3 × 4896 = 14,688` bytes, with a `static_assert` that it is at most
+   `pqfw::kCspRegionBytes` (16 KiB). `docs/MEMORY_MAP.md` records
+   `_csp_content_end = _scsp + 0x3960` (14,688). The earlier 4-slot,
+   19,584-byte finding is resolved by reducing the slot count to 3.
 2. **The entropy callback is a dead-end ABI.** The descriptor and adapter
    exist in Rust (`pqcore-abi/src/entropy.rs:40-55`,
    `pqcore-ffi/src/entropy.rs:21-73`) but no C header type or entry point
    reaches them.
-3. **Firmware mirror coverage is 26/40 pqcore functions**; `module_reseed`
-   and `module_integrity_check_embedded` are missing even though the
-   firmware calls integrity checks during boot.
+3. **Firmware mirror coverage is 40/40 pqcore functions**; the no_std shim
+   exports 38 (missing `module_reseed` and `module_integrity_check_embedded`).
 4. **Indicator polarity is a live hazard**: pqcore `0 = approved` vs firmware
    FIPS bit `1 = approved` (`pqcore_ffi.hpp:13-16`). Every new service binding
    must convert exactly once.
@@ -786,9 +813,8 @@ Grouped by family; every symbol is named.
    (`state_store_lms.hpp:4-73`) and pqfoundry's `IndexManager`
    (`pqfoundry-device/src/index.rs`), while ADR 0006 §5 designates pqfoundry
    as the durable counter owner. Converge before signing ships.
-6. **No SE address space exists.** The 64 KiB accelerator window is fully
-   allocated (`pqforge_hal_regs.hpp:69-88`), so SE registers cannot be added
-   without a new MMIO region.
+6. **SE registers now exist** in the reserved window at 0x008-0x020 (five
+   domains, additive ABI 1); the physical SE part and its bus are still open.
 7. **The RV32 image uses a shim, not `pqcore-ffi`**: the full C ABI pulls in
    std and cannot link into `-nostdlib`
    (`pqcore_rv32_shim/src/lib.rs:1-22`; `Makefile.pqfw:88-91,279-287`).
@@ -815,8 +841,10 @@ Grouped by family; every symbol is named.
 5. **HSS P0 exit criteria**: which exports become allowed once the fix lands -
    LMS sign only, or HSS sign too? This audit recommends LMS sign with a
    reservation token and no HSS sign until separately reviewed.
-6. **RV32 stack budget for signing**: ML-DSA-65 *verify* already uses
-   46,228 B of the 64 KiB budget (`READINESS_PLAN.md:13,28-33`). What is the
+6. **RV32 stack budget for signing**: ML-DSA-65 *verify* measures 45,284 B
+   and ML-DSA-87 verify 47,236 B of the 64 KiB budget
+   (`ALGORITHM_DEMONSTRATION.md` §10.4; PQCore's own ML-DSA-87 figure is
+   46,228 B). What is the
    measured budget for ML-DSA-87 sign and LMS/HSS sign? If they do not fit,
    they must stay host/accelerator-only.
 7. **Keccak/SHAKE**: does the firmware service layer need them, or only the
@@ -840,13 +868,13 @@ Grouped by family; every symbol is named.
 
 | Item | Count |
 | --- | --- |
-| Product C functions across the four Rust ABI owners | **73** (pqcore 40, pqforge_hal 12, pqfoundry 11, pqverify 10) |
-| pqfirmware Rust staticlib exports | **9** |
-| pqfirmware app-facing C++ `extern "C"` entries | **7** |
-| pqfirmware `ServiceId`s / engine-mirror functions / foundry-mirror functions | **14 / 26 / 5** |
-| Non-product `no_mangle` harnesses in pqcore | **17** |
-| Owner-listed services fully enabled end-to-end | **4 of 26** (+ SHA3 half-covered) |
-| Owner-listed services already in pqcore ABI but firmware-gated | **18** |
-| Owner-listed services needing new ABI work | **3** (LMS sign, key export public, key release) |
-| Proposed new C symbols | **21** across 5 repos, **1 blocked by HSS P0** |
-| Existing exports classified risk | pqcore 3 families, pqforge_hal 2, pqfoundry 1, pqverify 1, pqfirmware 1 |
+| Product C functions across the four Rust ABI owners | **82** (pqcore 40, pqforge_hal 18, pqfoundry 13, pqverify 11) |
+| pqfirmware Rust staticlib exports | **47 symbols** (2 accelerator bridge + 38 `pqcore_*` C ABI mirror + 7 `pqfw_*` helpers; measured in the RV64 shim archive) |
+| pqfirmware app-facing C++ `extern "C"` entries | **8** (the 7 listed earlier plus `pqfw_app_transport_zeroize`) |
+| pqfirmware `ServiceId`s / engine-mirror functions / foundry-mirror functions | **28 / 40 / 5** |
+| Non-product `no_mangle` harnesses in pqcore | **17** (audit-time count, not re-counted) |
+| Owner-listed services fully enabled end-to-end | **All but LMS sign** routed in the current tree (Keccak still lacks a pqcore ABI); the audit-time count was 4 of 26 |
+| Owner-listed services already in pqcore ABI but firmware-gated | **0** (the service layer now dispatches them; audit-time count was 18) |
+| Owner-listed services needing new ABI work | **1 blocked** (LMS sign, HSS P0) plus the Keccak export (P-1); audit-time count was 3 |
+| Proposed new C symbols | **9 implemented** (H-1..H-6, D-1/D-2, V-1), **5 open** (P-1..P-5), **1 blocked** (P-6) |
+| Existing exports classified risk | pqcore 3 families, pqforge_hal 0 (register attributes fixed), pqfoundry 1, pqverify 1, pqfirmware 1 |

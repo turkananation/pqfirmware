@@ -37,7 +37,7 @@ later sections describe how the design implements them.
 | ---: | --- | --- | --- |
 | 1 | OTP block floor **and** hardware monotonic counter; effective floor = max; the AON counter is never cleared by a zeroize reset | `STS_FLOOR` reports the max; the counter lives in the secure element (R2-11) and survives every zeroize reset | §9 item 4 |
 | 2 | OTP block size is per-parameter-set metadata | New `STS_FLOOR_BLOCK` register (0x0D0) and `floor_block_log2` in the journal header. Crypto-agility resolution: the block belongs to the domain entry | - |
-| 3 | All SP 800-208 sets are supported for signing | Node-store DMA and BDS are mandatory; `h=25` is a supported (slow) path | - |
+| 3 | All SP 800-208 sets are supported for signing | Node-store DMA and BDS are mandatory; `h=25` is a supported (slow) path in the extended profile and verify-only in the constrained profile | - |
 | 4 | Node store uses both media by height | `STS_NODE_MEDIA` bit (on-chip / external) plus `STS_NODE_ADDR/LEN` | `STATEFUL_TREE_STORAGE.md` §9 Q3 |
 | 5 | BDS `k = 4` default | `STS_PARAMS` field value 4; retained nodes 11 | §9 item 5 |
 | 6 | Journal format is v1 with the expanded layout; no v2 and no migration | `STS_JOURNAL_LEN` still 2048 for two 1 KiB slots; no migration state machine | - |
@@ -79,20 +79,22 @@ It is divided into six 4 KiB windows:
 | Instruction | 0x2000 | 0x4000 | 1024 microcode instructions of 16 B |
 | Shared I/O | 0x6000 | 0x8000 | Host-visible data; **no secrets** |
 | Key vault | 0xE000 | 0x1000 | Write-only key data, index, commit, zeroize |
-| Reserved | 0xF000 | 0x1000 | Bring-up scratch/magic and the 2048-byte OTP array |
+| Reserved | 0xF000 | 0x1000 | Bring-up scratch/magic, the secure-element register block at 0x008-0x020, and the 2048-byte OTP array at 0x800 |
 
 (`register_schema.toml:30-76`; `pqforge_hal_regs.hpp:67-88`.)
 
 Regions inside windows: H2D ring 64 × 32 B at CSR 0x800; D2H ring 64 × 16 B at
 mailbox 0x800; mailbox payload 1792 B at mailbox 0x100; OTP 2048 B at reserved
-0x800 (`register_schema.toml:338-371`).
+0x800; secure-element registers SE_STATUS..SE_ERROR at reserved 0x008-0x020
+(`register_schema.toml:320-367` for the SE registers, `:401-434` for the rings
+and OTP).
 
 ### 1.2 Existing CSR registers
 
 | Offset | Register | Access | Notes |
 | ---: | --- | --- | --- |
 | 0x000 | `CSR_CTRL` | RW | bits START 0, RESET 1, IRQ_ENABLE 2, ZEROIZE 3 |
-| 0x004 | `CSR_STATUS` | RW (RO in RTL) | READY 0, BUSY 1, DONE 2, FAULT 3, KEY_VAULT_LOCKED 4 |
+| 0x004 | `CSR_STATUS` | RO | READY 0, BUSY 1, DONE 2, FAULT 3, KEY_VAULT_LOCKED 4 |
 | 0x008 | `CSR_IRQ` | W1C | DONE 0, FAULT 1, MAILBOX 2 |
 | 0x00C | `CSR_IRQ_ENABLE` | RW | same bits |
 | 0x010 | `CSR_COMMAND` | RW | |
@@ -525,7 +527,7 @@ All six items this plan previously asked the owner to approve are now locked
 
 | Item | Locked outcome |
 | --- | --- |
-| SSE register block at 0x040-0x0D4, additive within ABI 1 | Approved *(locked 15)* |
+| SSE register block at 0x040-0x0E4 (0x0E8-0x0F4 reserved), additive within ABI 1 | Approved *(locked 15)* |
 | Journal DMA as a bus master owned by the SSE | Approved *(locked 15)* |
 | BDS state owned by the SSE, node store behind the DMA engine | Approved *(locked 15)* |
 | Monotonic counter held by a secure element, never cleared by zeroize reset | Approved *(locked 1, R2-11)* |
@@ -636,8 +638,9 @@ OTP is allocated **per security domain**, never per key (crypto-agility
 resolution, 2026-12-23). The layout is root/helper 512 B, a domain-floor table
 of 8 × 64 B = 512 B and a 1,024-byte reserved pool. A domain entry is a 16-byte
 header (version, id, block, flags, SE counter base/count) plus a 384-bit floor.
-Four domains use 256 B of the table, eight use 512 B, and the pool can host 16
-more entries (24 domains). One `otp_map` module owns the allocation (resolution
+Four domains use 256 B of the table, eight use 512 B, and the pool's 1,016
+payload bytes can host 15 more entries (23 domains); its first two words are
+the claim/enable bitmaps. One `otp_map` module owns the allocation (resolution
 8). `STS_FLOOR_BLOCK` and `STS_DOMAIN_SELECT` expose the selected domain's
 values. Details: `STATEFUL_TREE_STORAGE.md` §10.2, §11.
 
@@ -646,7 +649,7 @@ values. Details: `STATEFUL_TREE_STORAGE.md` §10.2, §11.
 | # | Resolution | Consequence here |
 | ---: | --- | --- |
 | 1 | Attestation key `h = 10`, 1024 leaves, 32 KiB tree, one page per 10,000 signatures of quota | Attestation fits one on-chip tree; quota 4 pages |
-| 2 | Arena 256 pages (1 MiB); U=3; split boot 8, attestation 4, signing 48 × 4, spare 52 | The arena directory and wear counters are sized for 256 pages |
+| 2 | Constrained arena 256 pages (1 MiB); U=3; split boot 8, attestation 4, signing 48 × 4, spare 52 | The arena directory and wear counters are sized for 256 pages in the constrained profile (1,280 in the extended) |
 | 3 | Constrained profile: `h ≤ 20` signing, `h = 25` verify-only; extended profile (1,280 pages): all sets signing | The accelerator verifies h=25 either way; the extended profile commits h=25 signing state |
 | 4 | Secure element: SPI, mutual auth with a device-unique symmetric OTP key, HMAC challenge-response (not certificate-based); **owner sign-off required** (procurement) | §10.1 updated; the part is still unpurchased |
 | 5 | X25519 in the firmware transport layer, vetted audited implementation with its own CT evidence, outside the FIPS boundary; **owner sign-off required** for the exact implementation | The accelerator/HAL does not host X25519; no new PQCore primitive |

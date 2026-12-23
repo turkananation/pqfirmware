@@ -33,8 +33,9 @@ Current bindings:
 | --- | --- |
 | Host tests | `pqcore_host_engine`; `test-pqcore` links the real `libpqcore_ffi.a` |
 | Host freestanding ELF | null table; every crypto path fails closed |
-| qemu RV32 | partial table bound to `rust/pqcore_rv32_shim` (SHA3-256, ML-DSA-65 verify, LMS/HSS verify) |
-| Other qemu targets | No engine bound; they run the shared application session only |
+| qemu RV32 | full `PqcoreEngineApi` table bound to `rust/pqcore_rv32_shim` (38 of the 40 `pqcore.h` C functions; `module_integrity_check_embedded` and `module_reseed` are not exported; experimental FN-DSA/HQC entries have no table slot) |
+| qemu RV64 | the same shim engine table (`bsp/qemu_riscv64/boot.cpp` calls `shim_engine_api()`) |
+| qemu ARM MPS2 | No engine bound; it runs the shared application session only |
 
 ## Consequences
 

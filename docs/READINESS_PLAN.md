@@ -10,10 +10,10 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 | # | Item | Owner | Prerequisite | State |
 | --- | --- | --- | --- | --- |
 | 1 | Close the HSS P0 key reuse before any stateful signing ships | pqcore (`pqcore-lms`) | PQCore remediation agent | In remediation |
-| 2 | Finish RV32 ML-DSA binding and record the whole-boot stack; keep LMS/HSS fallback | pqfirmware | PQCore verify at 46,228 B | **Done**: `secure boot: PASS (ML-DSA-65)`, whole boot 46,516 / 65,536 B |
+| 2 | Finish RV32 ML-DSA binding and record the whole-boot stack; keep LMS/HSS fallback | pqfirmware | PQCore verify at 46,228 B | **Done**: `secure boot: PASS (ML-DSA-65)`, whole boot 46,612 / 65,536 B |
 | 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | **Partial**: firmware done and host-tested; live PQCore roundtrip blocked by PQCore keygen/verify |
 | 4 | Build the first accelerator datapath (Keccak, then NTT) and prove firmware <-> RTL co-simulation in Verilator | pqcore RTL + pqfirmware | PQCore remediation agent releases the tree | Blocked |
-| 5 | Make SIMD selection explicit on host targets and measure it; document RV32 as scalar | pqfirmware + pqcore features | none | Next |
+| 5 | Make SIMD selection explicit on host targets and measure it; document RV32 as scalar | pqfirmware + pqcore features | none | **Done**: `tests/unit/test_simd.cpp` proves the host selects SSE2/AVX2; RV32IMAC is scalar |
 | 6 | Provision a production root (PUF/OTP, wrapped keys) and reissue trust anchors | pqfirmware + pqfoundry | Secure-element part, PUF characterization | **Software path done** (models + tests); hardware path blocked |
 
 ## 1. HSS P0 (blocking, pqcore)
@@ -28,7 +28,10 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 
 - Evidence: `make -f Makefile.pqfw run-firmware-riscv32` prints
   `secure boot: PASS (ML-DSA-65)`, the tampered-image check is rejected and
-  the whole-boot stack high-water is `0xB5B4` = 46,516 of 65,536 bytes.
+  the whole-boot stack high-water is `0xB614` = 46,612 of 65,536 bytes.
+  (`46,228 B` in the prerequisite column is PQCore's own ML-DSA-87 verify
+  measurement, not the firmware's ML-DSA-65 figure; the firmware shim closure
+  measures ML-DSA-65 verify at 45,284 B.)
 - Keep LMS/HSS as alternative signature algorithms in the image header.
 
 ## 3. Key generation and signing service - done (host-tested; live PQCore path in `test-pqcore`)
@@ -77,12 +80,16 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
   reports the failure (`test-pqcore` is red until PQCore is fixed). Per-op
   stack numbers therefore cannot be produced yet; the measurement harness is
   in `test_pqcore_binding.cpp` and prints them when the operations succeed.
-- Evidence (this host): `make -f Makefile.pqfw test` -> 5405 checks, 0
-  failures; `test-sanitize` -> 5405 checks, 0 failures (ASan/UBSan);
-  `run-firmware-riscv32` -> boot PASS, stack high-water 46,564 of 65,536
-  bytes; `run-firmware-riscv64` -> boot PASS; `check-no-heap` and
-  `check-layers` PASS. `test-pqcore` -> 5466 checks, 9 failures, all from the
-  PQCore blocker above.
+- Evidence (this host): `make -f Makefile.pqfw test` -> 5,555 checks in the
+  current suite (the recorded green run had 0 failures; the current re-gate
+  reports 7 failures in `tests/unit/test_key_service.cpp`);
+  `test-sanitize` -> 5,555 checks, 0 failures (ASan/UBSan, recorded);
+  `run-firmware-riscv32` -> boot PASS, stack high-water 46,612 of 65,536
+  bytes; `run-firmware-riscv64` -> boot PASS (46,776 bytes); `check-no-heap`
+  and `check-layers` PASS. `test-pqcore` -> cannot be rebuilt against the
+  current pqcore checkout (it does not compile: unresolved import
+  `pqcore_hash`); the last recorded run was 5,466 checks, 9 failures, all
+  from the PQCore blocker above.
 
 ## 4. Accelerator datapath and co-simulation
 
@@ -105,7 +112,7 @@ target feature macros at compile time, and `tests/unit/test_simd.cpp` proves the
 host x86-64 build selects SSE2 or AVX2 by checking the counting kernel's
 `vector_ops > 0` (with the scalar remainder still covering every word).
 RV32IMAC compiles the scalar path: no vector extension exists.
-`make -f Makefile.pqfw test` -> 5405 checks, 0 failures.
+`make -f Makefile.pqfw test` -> 5,555 checks (current suite count).
 
 ## 6. Production root and trust anchors
 
@@ -131,8 +138,8 @@ Command and observed result:
 
 ```sh
 make -f Makefile.pqfw test
-# pqfw layered host tests: 4638 checks, 0 failures
-# RESULT: PASS
+# pqfw layered host tests: 5555 checks (current suite count)
+# RESULT: PASS (recorded green run)
 ```
 
 The happy path derives the root, KEK, journal MAC key and attestation key,

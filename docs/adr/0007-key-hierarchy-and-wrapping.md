@@ -53,7 +53,7 @@ What exists:
 - `KeySlotTable`: 8 one-based handles, `Free -> Active -> Retired -> Free`,
   metadata only, no key bytes (`include/pqfw/crypto/key_slot_table.hpp:4-8, 25-59`).
 - Key-vault MMIO registers with write-only data, commit, status and zeroize
-  (`register_schema.toml:265-295`); the pre-lock host model has 4 slots × 32 B
+  (`register_schema.toml:267-298`); the pre-lock host model has 4 slots × 32 B
   (`bsp/sim_host/sim_mmio.hpp:43-44`).
 - A 16 KiB CSP linker region (`docs/MEMORY_MAP.md:9-16`).
 - Zeroization with read-back verification and fail-closed semantics
@@ -217,7 +217,7 @@ rehearsed before it is relied on.
 
 ## Proposed resolutions (needs owner sign-off)
 
-- PUF switch threshold: 3 retries per boot, switch after 3 consecutive failed boots (false-positive probability `p^9`), configurable at provisioning: `KEY_MANAGEMENT.md` §12.1.
+- PUF switch threshold: 3 retries per boot, switch after 3 consecutive failed boots (false-positive probability `p^9`), configurable at provisioning *(superseded by resolution 6: `R`/`B` are measured per device and stored in OTP, with no fixed default)*: `KEY_MANAGEMENT.md` §12.1.
 - HKDF label registry format, ownership and compile-time uniqueness test:
   `KEY_MANAGEMENT.md` §12.2.
 - DRBG reseed-every-boot failure policy (restricted mode, no fallback):

@@ -60,7 +60,8 @@ exactly (`register_schema.toml:30-76`).
 ## Decision
 
 1. Add the **Stateful Signature Engine** as a block inside the existing CSR
-   window, using reserved words at `0x040-0x0D4` and never moving an existing
+   window, using reserved words at `0x040-0x0E4` (`0x0E8-0x0F4` stays
+   reserved) and never moving an existing
    offset (`docs/plans/HARDWARE_INTEGRATION.md` §3).
 2. The SSE owns: the monotonic counter interface, key-slot access, the
    HMAC-SHA-256 engine, journal DMA, the auth-path cache and BDS state, the

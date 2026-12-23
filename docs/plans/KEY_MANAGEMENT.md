@@ -31,7 +31,7 @@ this document.
 | # | Locked decision | Consequence | Closes |
 | ---: | --- | --- | --- |
 | 1 | Anti-rollback floor: OTP block floor **and** hardware monotonic counter, effective = max; the AON counter is never cleared by a zeroize reset | The floor is not a key, but it survives every key zeroize; key metadata records the OTP block size | `STATEFUL_TREE_STORAGE.md` §9 Q1 |
-| 2 | OTP block size per parameter set, recorded in key metadata | Journal header byte 11 `floor_block_log2`; provisioning records it per key | - |
+| 2 | OTP block size per parameter set, recorded in key metadata | Journal header byte 14 `floor_block_log2`; provisioning records it per key | - |
 | 9 | Root of trust: PUF-derived root with OTP helper data; OTP-stored root as fallback | Two root paths, PUF first; helper data in OTP | round-1 Q1 |
 | 10 | KEK KDF: HKDF-SHA-256 with explicit purpose labels | Every derivation names its purpose; no unlabeled KDF use | round-1 Q2 |
 | 11 | Vault geometry: one schema-generated geometry, 8 firmware slots of 64-byte wrapped keys mirrored by 8 hardware vault slots | The old 8-vs-4 mismatch is gone; `KEY_VAULT_DATA` is written 16 words per slot | round-1 Q3 |
@@ -117,7 +117,7 @@ matters, so their digest belongs in OTP (see §5.2).
 
 Locked decision 10: the KEK and its children are derived with **HKDF-SHA-256**
 (RFC 5869) and an explicit purpose label per derivation (for example
-`PQFW/v1/kek`, `PQFW/v1/journal-mac`, `PQFW/v1/attestation`). The label is
+`PQFW/fw/v1/kek`, `PQFW/fw/v1/journal-mac`, `PQFW/fw/v1/attestation`). The label is
 carried in the wrapped-blob header (§6, W-2) and in the HKDF `info` input, so a
 key derived for one purpose cannot be used for another. No unlabeled KDF call
 is permitted.
@@ -137,14 +137,14 @@ the requirement sketch.
 - The OTP/eFuse contract is one-way: bits only go 0 → 1; a burn is a bitwise OR
   and an attempt to clear a bit is rejected (`include/pqfw/hal/i_otp.hpp:4-8`).
 - Hardware OTP in the MMIO map: 2048 bytes at reserved-window offset 0x800
-  (`register_schema.toml:364-371`; `pqforge_hal_regs.hpp:279-282`).
+  (`register_schema.toml:427-434`; `pqforge_hal_regs.hpp:306-307`).
 - Host model: `SimOtp` with 512 words (`bsp/sim_host/sim_otp.hpp:19`), exactly
   matching the 2048-byte schema region.
 - OTP consumers already in the code, each with a caller-provided word base:
   - `DeviceLifecycle` words 0-2 (lifecycle thermometer, debug lock, production)
     (`include/pqfw/boot/device_lifecycle.hpp:6-26, 50-52`);
   - `AntiRollback` SVN thermometer word (`include/pqfw/boot/anti_rollback.hpp:4-13, 27`);
-  - `NvmJournal` floor, 32 words (`include/pqfw/crypto/nvm_journal.hpp:109-111`;
+  - `NvmJournal` floor, 32 words (`include/pqfw/crypto/nvm_journal.hpp:133-135`;
     `src/crypto/nvm_journal.cpp:198-218`).
 
 Locked decision 9 makes OTP the home of the PUF **helper data** and of the
@@ -152,13 +152,15 @@ Locked decision 9 makes OTP the home of the PUF **helper data** and of the
 itself is never readable by firmware in either path; only a handle enters the
 vault.
 
-**Finding:** there is no single OTP map. Three modules plus the HSS/root material
-would each take a base, and a collision is a configuration error with no
-runtime detector beyond data corruption. `POST_BOOT_IMPLEMENTATION.md:376-381`
-already says "The OTP word layout is a proposal, not a frozen contract."
-**Recommendation:** define one OTP map in one header (word ranges per owner,
-with static asserts), and have every module take an enum from it, not a raw
-`u32`.
+**Finding (updated):** the OTP layout now has one owner, `boot::OtpMap`
+(`include/pqfw/boot/otp_map.hpp`; resolution 8): 512 B root/helper, 8 × 64 B
+domain floors and a 1,024 B pool with claim/enable bitmaps. `DeviceLifecycle`,
+`AntiRollback` and `NvmJournal` still take a raw caller-provided word base, so
+the enum migration is incomplete and a collision is still a configuration
+error with no runtime detector beyond data corruption.
+`POST_BOOT_IMPLEMENTATION.md:383-384` says "The OTP word layout is a proposal,
+not a frozen contract." **Recommendation:** move every consumer onto an
+`OtpMap` region enum (the map exists), with static asserts on the ranges.
 
 ### 3.2 PUF
 
@@ -196,7 +198,7 @@ the instance and only a zeroize + reset can recover (`:21-23`).
 ### 4.1 Key slots
 
 `KeySlotTable` is a fixed table of `kMaxKeySlots = 8` handles
-(`include/pqfw/config.hpp:47`). Rules measured from the code
+(`include/pqfw/config.hpp:50`). Rules measured from the code
 (`key_slot_table.hpp:4-8, 31-59`; `key_slot_table.cpp:6-68`):
 
 - handles are one-based; 0 is never valid;
@@ -213,7 +215,7 @@ vault is hardware.
 
 ### 4.2 The key vault
 
-Hardware registers (`register_schema.toml:265-295`):
+Hardware registers (`register_schema.toml:267-298`):
 `KEY_VAULT_DATA` (write-only material), `KEY_VAULT_INDEX`, `KEY_VAULT_COMMIT`,
 `KEY_VAULT_STATUS` (READY, COMMITTED, ZEROIZED), `KEY_VAULT_ZEROIZE` (strobe
 value 1). `KEY_VAULT_DATA` reads are refused (`bsp/sim_host/sim_mmio.cpp:41-44`).
@@ -242,7 +244,7 @@ Three cooperating pieces:
 1. `secure_zeroize_bytes` writes `0xAA`, `0x55`, `0x00` per byte through a
    volatile pointer, then a compiler barrier (`include/pqfw/core/zeroize.hpp:21-31`).
 2. `ZeroizeController` walks up to `kMaxZeroizeRegions = 16` registered regions
-   (`include/pqfw/config.hpp:45`), verifies read-back of every byte, and fails
+   (`include/pqfw/config.hpp:48`), verifies read-back of every byte, and fails
    the whole walk closed if any region is non-zero
    (`include/pqfw/fips/zeroize_controller.hpp:4-8, 26-73`).
 3. `ZeroizeFaultResponder` retires the registered key slots **only after** the
@@ -251,9 +253,9 @@ Three cooperating pieces:
    `docs/RTL_COSIM_AND_ACCELERATION.md:190-227`).
 
 Hardware-side zeroize: `CSR_CTRL.ZEROIZE` bit or `ZEROIZE_TRIGGER` magic
-`0xDEAD55AA` clears the keys in the vault model (`register_schema.toml:163-168, 585-588`;
+`0xDEAD55AA` clears the keys in the vault model (`register_schema.toml:83-89, 164-168`;
 `bsp/sim_host/sim_mmio.cpp:109-131, 204-215`). `KEY_VAULT_ZEROIZE` does the same
-for the vault directly (`register_schema.toml:291-295`).
+for the vault directly (`register_schema.toml:295-298`).
 
 Locked R2-15 fixes the vault semantics: **one strobe zeroizes all slots, then
 each slot is read back and verified; a failed check latches** and is never
@@ -339,9 +341,10 @@ The attestation domain is fixed but its algorithm is metadata (crypto-agility re
 - **FIPS.** Stateful signing for an approved claim is hardware-restricted
   (`LMS_XMSS.md:6-9, 278-283`); the attestation signer is outside the current
   boundary.
-- **Proposed quota:** `ceil(2^h × 3 / 100,000)` arena pages; at `h=10` that is 2
-  pages total (1 journal + 1 BDS), enough for the whole 1,024-quote tree
-  (`STATEFUL_TREE_STORAGE.md` §10.4).
+- **Quota:** resolution 1 assigns 4 arena pages at `h=10`
+  (`STATEFUL_TREE_STORAGE.md` §10.5); the wear formula
+  `ceil(2^h × 3 / 100,000)` needs only 1 page, and the 1,024-quote tree is
+  the real limit.
 
 ### 5.4 Consequence: secure-element counter (locked R2-11)
 
@@ -657,7 +660,10 @@ Remaining and new questions after the engineering resolutions (§13):
    policy when a quorum is lost.
 5. **PUF measurement procedure (R2-13, resolution 6).** `R`/`B` are measured
    per device; how they are measured and what pass criteria apply is open.
-6. **h=25 enablement.** What demonstration would allow signing again?
+6. **h=25 in the constrained profile.** Signing there is verify-only by design
+   (resolution 3); the extended 1,280-page profile signs it. No demonstration
+   is pending; the remaining choice is the product default profile
+   (`STATEFUL_TREE_STORAGE.md` §12).
 7. **Wear-counter reporting.** The SSE owns the counters; the exact MMIO shape
    is proposed in `HARDWARE_INTEGRATION.md` §11.
 
@@ -861,7 +867,7 @@ details.
 | ---: | --- | --- |
 | 1 | OTP per security domain (boot, attestation, signing, recovery, reserved); one floor and one SE counter range per domain | The OTP map is a 512 B domain table + 512 B root/helper + 1,024 B pool |
 | 2 | Re-key stays in the domain; no new OTP allocation | The eighth-key problem disappears; the old key is verify-only |
-| 3 | Domain table + reserved pool; new domains claimed by burning an enable bit | 8 entries now, 16 more from the pool |
+| 3 | Domain table + reserved pool; new domains claimed by burning an enable bit | 8 entries now, 15 more from the pool (23 domains; the pool's first two words are bitmaps) |
 | 4 | Algorithm agility in metadata; vault slots reused; PQCore registry is truth | A new algorithm needs firmware + a metadata id, not OTP or register changes |
 | 5 | SSE exposes `STS_DOMAIN_SELECT` + the selected domain's `STS_FLOOR` | No per-key floor registers; fail closed on domain mismatch |
 | 6 | Attestation is a domain, not a fixed algorithm | R2-7's LMS/XMSS choice becomes metadata; ML-DSA is possible where supported |
@@ -876,15 +882,7 @@ Consequences:
 - **Hybrid session:** the algorithm ids are negotiated from metadata and the
   transcript binds them; a missing half or unknown id is rejected.
 
-## 15. Non-claims
-
-No hardware has been tested; no PUF, OTP, tamper or side-channel behaviour has
-been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The
-key hierarchy above rank 2 is a proposal, not an implemented feature. The host
-models (`SimOtp`, `SimMmio` vault, `SimTamper`, `SimReset`) are functional
-models, not eFuse, PUF or secure-element physics.
-
-## 14. Software path implemented (2026-12-23, host simulation)
+## 15. Software path implemented (2026-12-23, host simulation)
 
 The provisioning software path now exists and is tested. It is a model, not
 silicon: no PUF, secure element or OTP hardware is attached.
@@ -898,7 +896,11 @@ silicon: no PUF, secure element or OTP hardware is attached.
 | `crypto::hkdf_sha256` | `include/pqfw/crypto/hkdf.hpp`, `src/crypto/hkdf.cpp` | HKDF-SHA-256 over an injected HMAC plus the central label registry (`kek`, `journal-mac`, `attestation`, `vault-wrap`, `se-auth`) with a compile-time uniqueness assert. |
 | `boot::Provisioning` | `include/pqfw/boot/provisioning.hpp`, `src/boot/provisioning.cpp` | PUF root (OTP helper, one-way OTP fallback) -> KEK -> journal MAC and attestation keys into the vault -> public digest export -> complete flag -> lifecycle Provisioned. Resumable, idempotent, refuses de-provisioning and refuses after Operational. |
 
-Evidence: `make -f Makefile.pqfw test` -> 4638 checks, 0 failures. The
+Evidence: `make -f Makefile.pqfw test` -> 5,555 checks in the current suite
+(count updated 2026-12-23). The green run recorded for this section was 4,638
+checks, 0 failures; the current main re-gate reports 7 failures in
+`tests/unit/test_key_service.cpp` while the re-gate is still running
+(`REMAINING_WORK.md`, pqfirmware). The
 provisioning test covers the happy path, power loss before every step, the PUF
 error threshold and OTP fallback, the SE tamper matrix (wrong key, rollback,
 OTP-floor mismatch, invalid domain, unauthenticated access, domain isolation),
@@ -910,3 +912,11 @@ deterministic stand-ins that are explicitly not cryptography; the attestation
 public value is a digest of a derived seed, not a certificate chain; the SE is
 not connected. Hardware prerequisites and the characterization/ceremony
 procedure are in `docs/HIL_PLAN.md` section 4.4.
+
+## 16. Non-claims
+
+No hardware has been tested; no PUF, OTP, tamper or side-channel behaviour has
+been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The
+key hierarchy above rank 2 is a proposal, not an implemented feature. The host
+models (`SimOtp`, `SimMmio` vault, `SimTamper`, `SimReset`) are functional
+models, not eFuse, PUF or secure-element physics.

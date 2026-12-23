@@ -101,9 +101,11 @@ Files: `tests/measure/measure_pqcore.cpp`, `tests/measure/measure_heap.cpp`,
   time, i.e. the extra stack the call consumed. A running maximum keeps the
   whole-boot figure correct even though each repaint erases the previous
   operation's deepest byte.
-- The measurement call frames add a few bytes: the whole-boot figure in the
-  measurement build is `0xB5C4` = 46,532 B versus `0xB5B4` = 46,516 B in the
-  normal RV32 image (+16 B).
+- The measurement call frames and the per-operation matrix add to the
+  whole-boot figure: `0xBC74` = 48,244 B in the measurement build versus
+  `0xB614` = 46,612 B in the normal RV32 image. The measurement high-water
+  includes the largest matrix operation (ML-DSA-87 verify) plus its caller
+  frames; it is not only call-frame overhead.
 - PMP on RV32 is programmed at boot (six locked TOR entries: RWX below
   rodata, rodata read-only, RW data/bss, CSP RW/no-execute, stack RW, guard
   page no-access); the trap self-test passes in every run below.
@@ -365,7 +367,7 @@ lists each one with its measured need.
   `AUTHENTICATION_FAILED`.
 - **Largest measured stacks**: host ML-DSA-87 keygen 228,040 B; bare metal
   FN-DSA-1024 keygen 296,068 B (RV32) / 296,608 B (RV64); the largest operation
-  that still fits is ML-DSA-87 verify at 47,236 B (RV32) / 47,480 B (RV64).
+  that still fits is ML-DSA-87 verify at 47,236 B (RV32) / 47,512 B (RV64).
   Whole boot is 48,244 B (RV32 measurement image) and 46,776 B (RV64) of
   65,536 B.
 - **Repeatability**: host output identical across two runs of the same binary.
@@ -395,6 +397,10 @@ target could not be rebuilt: the main `../pqcore` checkout has uncommitted work
 in progress and `pqcore-ffi` does not compile as checked out (`unresolved
 import pqcore_hash`). That checkout is outside this worktree and was not
 modified.
+
+Note on current main (`334c909`): the host suite reports 5,555 checks with 7
+failures in `tests/unit/test_key_service.cpp` while the re-gate runs; the table
+above records the earlier green shim-closure run.
 
 ## 10. PQCore shim closure matrix (RV32IMAC and RV64GC)
 

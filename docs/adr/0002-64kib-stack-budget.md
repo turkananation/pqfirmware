@@ -22,16 +22,28 @@ its own RV32 high-water; the current BSP and shim comments report 46,228 bytes
 after that reduction. Those PQCore-side numbers are reported in comments, not
 re-measured by this repository.
 
+*(Superseded 2026-12-23: the current whole RV32 boot is 46,612 B (`0xB614`)
+in the normal image and 48,244 B (`0xBC74`) in the measurement image. The
+46,228 B PQCore figure is its ML-DSA-87 verify measurement
+(`pqcore/docs/RESULTS.md:35,71`); the firmware shim closure measures
+ML-DSA-65 verify at 45,284 B and ML-DSA-87 verify at 47,236 B on RV32.
+`docs/ALGORITHM_DEMONSTRATION.md` records the current numbers.)*
+
 ## Decision
 
 The normative worst-case stack budget is **65,536 bytes (64 KiB)** per
-supported operation. It is a single constant, `pqfw::kStackBudgetBytes`
+supported operation as a floor; ADR 0008 makes the declared budget a
+per-platform property. The floor is the constant `pqfw::kStackBudgetBytes`
 (`include/pqfw/config.hpp`), and it is enforced in three places:
 
-1. Every linker script sets `_stack_size = 0x10000` and asserts both that the
-   reservation equals the budget and that it was fully realized
-   (`linker/host_sim.ld`, `linker/qemu_riscv32.ld`, `linker/qemu_riscv64.ld`,
-   `linker/qemu_arm_mps2.ld`).
+1. Every linker script reserves the floor and asserts that it was realized.
+   `linker/host_sim.ld` and `linker/qemu_arm_mps2.ld` set
+   `_stack_size = 0x10000` and assert equality; `linker/qemu_riscv32.ld` and
+   `linker/qemu_riscv64.ld` set `_stack_budget = 0x10000`, allow a larger
+   instrumentation stack in measurement builds (`_stack_measure_size`, 512 KiB
+   in `linker/qemu_riscv32_measure.ld` / `qemu_riscv64_measure.ld`) and assert
+   `_stack_size >= _stack_budget` plus `SIZEOF(.stack) == _stack_size`.
+   ADR 0008 makes the budget per platform with this 64 KiB floor.
 2. `scripts/check_stack_budget.py` parses `-fstack-usage` records, rebuilds the
    call graph from the linked ELF and fails if the worst static path exceeds
    the budget.

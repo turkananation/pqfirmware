@@ -100,7 +100,7 @@ updated by the locked decisions:
 
 | Tier | Contents | Lifetime | Implementation today |
 | --- | --- | --- | --- |
-| OTP/eFuse | PUF helper data and OTP fallback root *(locked 9)*, initial index floor, lifecycle, SVN | permanent | `hal::IOtp` (`i_otp.hpp:15-30`); `SimOtp` 512 words (`sim_otp.hpp:19`); 2048-byte OTP array in the reserved window (`register_schema.toml:364-371`) |
+| OTP/eFuse | PUF helper data and OTP fallback root *(locked 9)*, initial index floor, lifecycle, SVN | permanent | `hal::IOtp` (`i_otp.hpp:15-30`); `SimOtp` 512 words (`sim_otp.hpp:19`); 2048-byte OTP array in the reserved window (`register_schema.toml:427-434`) |
 | Secure NVM | authenticated journal (index, reserved, auth path, generation, floor block) | per signature | `hal::INvm` (`i_nvm.hpp:17-35`); `NvmJournal` (`nvm_journal.hpp:97-185`); `SimNvm` 8192 B (`sim_nvm.hpp:21`) |
 | CSP SRAM | hot secret seeds, PRF keys, MAC key, DRBG state | per boot | 16 KiB `.csp_ram` linker region (`MEMORY_MAP.md:9-16`, `config.hpp:27-28`) |
 | Bulk NVM (on-chip or external) | tree nodes, BDS state, cached child keys | long-lived | **Interface only today.** `LmsStateStore`/`NvmJournal` use the flat `INvm` interface; no external-NVM backend exists |
@@ -149,7 +149,7 @@ path is `h * n` (`FIRMWARE_REQUIREMENTS.md` §3.3, lines 135-139).
 | 20 | 24 MiB | 50,331,624 B | 480 B |
 | 25 | 768 MiB | 1,610,612,712 B | 600 B |
 
-The `n = 16` row in `FIRMWARE_REQUIREMENTS.md:144` (`XMSS-SHAKE_20 (n=16)`,
+The `n = 16` row in `FIRMWARE_REQUIREMENTS.md:145` (`XMSS-SHAKE_20 (n=16)`,
 16 MiB) is illustrative only: SP 800-208 approves `n = 32` and `n = 24`
 (`pqcore-xmss/src/params.rs:22-46`), so no `n = 16` parameter set is in scope.
 With locked decision 3 every approved `n=24/32` set is a signing target.
@@ -165,8 +165,11 @@ kept `d` times (`LMS_XMSS.md` §5.2, lines 589-590). Approved splits are
 | --- | ---: | ---: | ---: | ---: |
 | 20/2 | 10 | 640 B | 32 KiB | 128 KiB |
 | 20/4 | 5 | 640 B | 1 KiB | 8 KiB |
-| 40/8 | 5 | 1,280 B | 1 KiB | 8 KiB |
-| 60/12 | 5 | 1,920 B | 1 KiB | 8 KiB |
+| 40/8 | 5 | 1,280 B | 1 KiB | 16 KiB |
+| 60/12 | 5 | 1,920 B | 1 KiB | 24 KiB |
+
+The last column is the sum over layers of `(2^(h'+1)-1)*n`: 131,008 B for
+20/2, 8,064 B for 20/4, 16,128 B for 40/8 and 24,192 B for 60/12.
 
 ### 3.3 HSS
 
@@ -317,15 +320,20 @@ From `src/crypto/state_store_lms.cpp:12-16, 25-65` (big-endian):
 
 An erased record is a fresh store; any other invalid record retires the key
 slot (`state_store_lms.cpp:34-43`). The header says the journal supersedes its
-durability role but not its API (`POST_BOOT_IMPLEMENTATION.md:169`).
+durability role but not its API (`POST_BOOT_IMPLEMENTATION.md:174-175`).
 
 ### 5.3 Implemented: PQCore journals
 
-**LMS/HSS** (`pqcore-lms/src/state.rs:32-40, 237-260`): 931 bytes =
-`magic[8] "PQC-HBS1" | version u16 | params u32 | key_id[32] | generation u64 |
-levels u8 (bit7 = exhausted) | index[8]×u32 | auth_leaf u32 | auth_tree u64 |
-auth[800] | tag[32]`. The 800-byte auth path is the `h=25, n=32` maximum
-(`traversal.rs:17-18`).
+**LMS/HSS** (`pqcore-lms/src/state.rs:31-45, 237-265`): currently **1,995
+bytes** = header 899 B (`magic[8] "PQC-HBS2" | version u16 = 2 | params u32 |
+key_id[32] | generation u64 | levels u8 (bit7 = exhausted) | index[8]×u32 |
+auth_leaf u32 | auth_tree u64 | auth[800]`) `| cache[1,064] | tag[32]`. The
+800-byte auth path is the `h=25, n=32` maximum (`traversal.rs:17-18`). The
+cache is the HSS P0 remediation's per-parent signature cache:
+`MAX_CACHE_BYTES = 7 × 152` (one 152-byte entry per parent level,
+`hss.rs:455-471`). The earlier 931-byte one-level record (`"PQC-HBS1"`,
+version 1) is superseded; the remediation is still in progress
+(`READINESS_PLAN.md` item 1).
 
 **XMSS** (`pqcore-xmss/src/state.rs:27-34, 188-209`): 747 bytes =
 `magic[8] "PQC-XMS1" | version u16 | params u32 | key_id[32] | generation u64 |
@@ -340,7 +348,7 @@ compare-and-swap over a `StateStore` (`StateStore::advance(expected, next)`,
 ### 5.4 OTP floor (locked: OTP + counter, per-set block size)
 
 `NvmJournal` uses 32 OTP words starting at a caller-provided `otp_word_base`
-(`nvm_journal.hpp:109-111`), one bit per block. The pre-lock code used one
+(`nvm_journal.hpp:133-135`), one bit per block. The pre-lock code used one
 global `kFloorBlockSize = 1024` (`nvm_journal.cpp:198-218`): 32 words = 1024
 bits = 1024 blocks = 1,048,576 leaves. Locked decisions 1-2 keep OTP as a floor
 but make the block size per-domain metadata (journal header byte 14, §5.5), and add the hardware counter as the exact floor.
@@ -399,8 +407,9 @@ MAC-then-CRC discipline and the reserve-before-sign protocol.
 | 904 | 4 | CRC-32C | LE u32 | over bytes 0..903 |
 | 908 | 116 | padding | 0x00 | 1,024-byte slot boundary |
 
-Two slots = 2 KiB per key. This matches the `FIRMWARE_REQUIREMENTS.md:186-189`
-estimate ("under 2 KiB") and the index capacity needed by
+Two slots = 2 KiB reserved per key (1,816 B of used content: 908 B per slot
+before padding). That is at the top of the `FIRMWARE_REQUIREMENTS.md:186-189`
+estimate ("under 2 KiB" for the content) and covers the index capacity needed by
 `pqcore-lms/src/state.rs:88-206`. The MAC key remains a `KeySlotTable` handle
 and the journal refuses to operate without an active slot
 (`nvm_journal.hpp:22-24`). Because the magic and version are unchanged and
@@ -650,8 +659,9 @@ ceremony - R2-4), exhausted-key retention (verify-only - R2-5), attestation-key
 algorithm (stateful LMS/XMSS - R2-7), SSE FI evaluation (full evaluation before
 production keys - R2-8), counter retention (secure element - R2-11).
 
-Remaining items were taken up in round 3 and are consolidated in §11: the OTP
-sum is capped at four floored keys, the attestation key is `h = 10`, wear
+Remaining items were taken up in round 3 and are consolidated in §11: OTP is
+owned per security domain (the earlier four-key cap is gone), the attestation
+key is `h = 10`, wear
 counters are SSE-owned, `h = 25` is verify-only only in the constrained profile, and the OTP map has
 one owner. The secure-element part and the X25519 implementation still need
 owner sign-off.
@@ -719,7 +729,9 @@ quota to exhaust its tree, so every SP 800-208 set is fully supported.
 Attestation sizing rule (resolution 1): one page of quota per 10,000
 signatures. At `h=10` the tree holds 1,024 quotes, so one page covers it; four
 pages are assigned, i.e. 40,000 signatures of quota, and the tree is the real
-limit.
+limit. (The wear column of §10.1 gives 133,333 signatures from four pages at
+U=3; 40,000 is the quota rule and 133,333 the endurance limit, and the
+1,024-leaf tree binds below both.)
 
 ### 10.2 OTP allocation: per security domain
 
@@ -736,7 +748,7 @@ because keys do not own OTP.
 | --- | ---: | ---: | --- |
 | Root/helper | 0x000 | 512 | PUF helper 64, fallback root 32, lifecycle 12, SVN 4, firmware-key digest 32, root digest 32 = 176 used, 336 spare |
 | Domain-floor table | 0x200 | 512 | 8 entries × 64 B |
-| Reserved pool | 0x400 | 1,024 | future domain entries or floor growth |
+| Reserved pool | 0x400 | 1,024 | words 0-1: claim/enable bitmaps and provisioning-complete flag; words 2-255 (1,016 B): future domain entries or floor growth |
 | **Total** | | **2,048** | |
 
 **Domain entry (64 B):**
@@ -757,7 +769,7 @@ because keys do not own OTP.
 | ---: | ---: | ---: | ---: |
 | 4 (boot, attestation, signing, recovery) | 256 | 256 | 1,024 |
 | 8 | 512 | 0 | 1,024 |
-| 8 + 16 from the pool | 1,024 | 0 | 0 (24 domains total) |
+| 8 + 15 from the pool | 1,472 (512 table + 960 pool) | 0 | 64 (2 control words + 14 payload words); 23 domains total |
 
 **Per-domain floor capacity (384 bits):**
 
@@ -775,7 +787,8 @@ exact primary floor and the OTP floor is a backstop.
 **Claiming a new domain:** burn the enable bit of a free entry, write the domain
 id, block size and SE counter range, and record it in `otp_map` - one-way,
 never re-used after retirement. When the table is full, take an entry from the
-1,024-byte pool (16 more entries).
+1,024-byte pool: its first two words are the claim/enable bitmaps, so 254
+payload words remain, enough for 15 more 64-byte entries (23 domains total).
 
 ### 10.3 Supported parameter sets
 

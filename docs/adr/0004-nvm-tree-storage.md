@@ -12,7 +12,7 @@ No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
 | Locked decision | Consequence for this ADR |
 | --- | --- |
 | OTP floor AND hardware counter, max (1) | The index authority is the journal plus the max floor; the counter survives zeroize resets |
-| OTP block size per parameter set in key metadata (2) | Journal header byte 11 `floor_block_log2` |
+| OTP block size per parameter set in key metadata (2) | Journal header byte 14 `floor_block_log2` |
 | All SP 800-208 sets supported (3) | BDS and the external node store are mandatory, including `h=25` |
 | Node store both media by height (4) | On-chip NVM for small trees, external authenticated NVM for large |
 | BDS `k = 4` (5) | Retained nodes 11, active treehash instances `h-4` |
@@ -133,7 +133,7 @@ Negative:
    hashes per signature; the PQCore traversal itself calls heights above 10
    "impractical" for LMS (`pqcore-lms/src/traversal.rs:6-8`).
 5. **Store the whole tree in OTP.** Rejected: OTP is one-way and only 2048 bytes
-   (`register_schema.toml:364-371`); it cannot hold even an `h=10` tree, and it
+   (`register_schema.toml:427-434`); it cannot hold even an `h=10` tree, and it
    could never be updated.
 6. **Put the node store in the MMIO shared-I/O window.** Rejected: shared I/O
    is explicitly not for secrets (`register_schema.toml:56-60`), and cached
@@ -171,7 +171,7 @@ Negative:
   assigned; the formula is `ceil(2^h × 3 / 100,000)` pages:
   `STATEFUL_TREE_STORAGE.md` §10.5.
 - Exhausted-key retention and zeroization order: `STATEFUL_TREE_STORAGE.md`
-  §10.3 (verify-only fields retained; seeds, auth path, BDS and MAC key wiped;
+  §10.4 (verify-only fields retained; seeds, auth path, BDS and MAC key wiped;
   new key provisioned before the old one is destroyed).
 
 ## References
