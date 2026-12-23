@@ -25,6 +25,7 @@ CC or EUCC compliance result.
 | [NVM_JOURNAL.md](NVM_JOURNAL.md) | Stateful-signature journal layout, MAC, reserve-before-sign, recovery |
 | [KEY_HIERARCHY.md](KEY_HIERARCHY.md) | Key slots, wrapping, CSP rules, lifetime, zeroization |
 | [ENTROPY_DRBG.md](ENTROPY_DRBG.md) | Entropy declaration, health policy, DRBG instantiation, reseed and failure rules |
+| [ABI_AUDIT.md](ABI_AUDIT.md) | Cross-repo C ABI inventory (pqcore, pqforge_hal, pqfoundry, pqverify, firmware) and the owner-approved export list |
 
 ## Boot, simulation and hardware evidence
 
