@@ -1,0 +1,7 @@
+# Code owners for pqfirmware.
+#
+# The repository owner account is the only maintainer recorded in this
+# repository's public links (README.md, SECURITY.md), so it owns everything by
+# default. Add path-specific entries here when more maintainers exist; a more
+# specific pattern overrides the default one.
+* @turkananation
