@@ -2,19 +2,23 @@
 
 ## Status
 
-Accepted by the owner on 2026-12-23 (locked decision 1). The OTP block floor is
-already implemented; the hardware monotonic counter is the accepted target.
-No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
+Accepted by the owner on 2026-12-23 (locked decision 1, refined by round-2
+decision R2-11). The OTP block floor is already implemented; the hardware
+monotonic counter in a secure element is the accepted target. No hardware has
+been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
 
 ## Locked decisions (2026-12-23)
 
 | Locked decision | Consequence |
 | --- | --- |
-| OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | `effective = max(counter, otp_floor, journal_index)`; the counter lives in the always-on domain and only a power-on reset reloads it |
+| OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | `effective = max(counter, otp_floor, journal_index)`; the counter is never cleared by a zeroize reset |
 | OTP block size is per-parameter-set metadata | The block is stored per key in the journal header, not as a global constant |
+| OTP budget per set, capped at 256 B per key, recorded at provisioning (R2-3) | The floor is finite per key; the sum across keys must fit the OTP window |
+| The monotonic counter is held by a tamper-resistant secure element; no battery-backed AON counter (R2-11) | The counter lives in an external SE on the I/O bus, not in the SoC's always-on domain |
 
 This closes the old open question "exact floor mechanism: discrete monotonic
-counter vs OTP block floor and its window size".
+counter vs OTP block floor and its window size", and the round-2 counter
+retention question.
 
 ## Context
 
@@ -43,12 +47,15 @@ invariant 5" (`pqcore/crates/core/pqcore-abi/src/reservation.rs:40-43`).
    durable index).
 2. **The OTP block size is per-parameter-set policy recorded in key metadata**
    (journal header byte 11, `floor_block_log2`), not one global constant. The
-   existing `kFloorBlockSize = 1024` becomes only a default.
+   existing `kFloorBlockSize = 1024` becomes only a default. Each key's budget
+   is computed from height and block size, is capped at 256 bytes, and is
+   recorded at provisioning *(R2-3)*.
 3. **The hardware counter is exact:** it advances per reservation and lives in
-   a separate security domain (the always-on domain).
-4. **The AON counter is never cleared by a zeroize reset.** Only a power-on
-   reset may reload it from non-volatile storage; a zeroize reset clears keys,
-   not the floor.
+   a **tamper-resistant secure element** *(R2-11)*, not in the SoC's AON domain.
+   The SE is an external component on the I/O bus with its own retention.
+4. **The counter is never cleared by a zeroize reset.** A zeroize reset clears
+   keys, not the floor; the SE owns its retention and must not receive a
+   counter-clear command.
 5. **Recovery is forward-only:** a counter ahead of the journal burns indices
    forward; a counter behind the journal lets the journal win and the weakened
    rollback protection is reported; a floor above both is `kRollback`.
@@ -63,20 +70,25 @@ Positive:
   lose rollback protection (it loses availability instead).
 - Conservative OTP reads (any burned bit counts) make a torn burn fail safe
   (`LMS_XMSS.md` §8.3).
-- Per-set block sizes let small trees use fine blocks and large trees fit the
-  2048-byte OTP window.
+- Per-set block sizes and per-key budgets let small trees use fine blocks and
+  large trees fit the 2048-byte OTP window.
+- The SE removes the battery-backed AON counter from the SoC.
 
 Negative:
 
 - Two floor mechanisms to provision, test and recover, and they can disagree
   after a crash.
-- OTP wear: one bit per block, so `block` signatures per bit.
-- The counter adds an always-on domain, a retention/backup source, and a
-  synchronizer into the core clock domain.
+- OTP wear: one bit per block, so `block` signatures per bit; the 256-byte cap
+  bounds each key's share.
+- The secure element adds an external component, a bus, a driver, a failure
+  policy and its own wear limit. One SE transaction per reservation can
+  dominate latency.
+- If the bus to the SE is not authenticated, a fake SE can replay a lower
+  counter; the counter is only as trustworthy as that link.
 - The block-size metadata must be authenticated with the record or an attacker
   could lower it; it sits inside the MAC-covered header.
 - If the counter and the journal are rolled back together, reuse is possible
-  unless the counter is in a separate domain (`LMS_XMSS.md` §8.3).
+  unless the SE is in a separate security domain (`LMS_XMSS.md` §8.3).
 
 ## Alternatives considered and rejected
 
@@ -97,8 +109,11 @@ Negative:
 7. **Trusting the NVM's wear-levelling or a filesystem snapshot guard.**
    Rejected: both are software on the same storage, and the attacker model
    includes restoring storage.
+8. **A battery-backed AON counter in the SoC.** Rejected by R2-11 in favour of
+   the secure element: no battery retention, and the SE is tamper-resistant.
 
 ## References
 
-`docs/plans/STATEFUL_TREE_STORAGE.md` §5.4, §6; `docs/FIRMWARE_REQUIREMENTS.md`
-§3.6; `pqcore/docs/planning/LMS_XMSS.md` §8.3-8.4, §9.7.
+`docs/plans/STATEFUL_TREE_STORAGE.md` §5.4, §6;
+`docs/plans/KEY_MANAGEMENT.md` §5.4; `docs/FIRMWARE_REQUIREMENTS.md` §3.6;
+`pqcore/docs/planning/LMS_XMSS.md` §8.3-8.4, §9.7.

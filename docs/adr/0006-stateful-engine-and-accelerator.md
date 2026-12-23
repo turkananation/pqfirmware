@@ -12,11 +12,22 @@ CC, EUCC or MISRA compliance is claimed.
 | Locked decision | Consequence |
 | --- | --- |
 | The whole SSE register block is approved, including SSE-owned journal DMA, BDS state and descriptor opcodes 0x0100-0x0130 (15) | The SSE holds the most sensitive state; FI countermeasures and access control are mandatory |
-| Floor: OTP AND counter, max; counter never cleared by zeroize reset (1) | The counter is in the AON domain |
+| Floor: OTP AND counter, max; counter never cleared by zeroize reset (1) | The counter is held by a tamper-resistant secure element *(R2-11)* |
 | BDS `k = 4` default (5) | `STS_PARAMS` field value 4; retained nodes 11 |
 
 This closes the old approval items: SSE register block, journal DMA ownership,
 BDS state ownership, counter domain, BDS default and the opcode range.
+
+Round 2 (2026-12-23), `R2-n`:
+
+| Id | Locked decision | Consequence for this ADR |
+| ---: | --- | --- |
+| R2-1 | One shared arena with per-key quotas and wear accounting | Directory and quota logic in the SSE/NVM path |
+| R2-2 | Keep 8 KiB `SimNvm`, add a page/wear decorator | Tests cover pages/erase cycles/atomic writes without a new model |
+| R2-6 | External node store: firmware HAL driver first, SSE DMA later | The SSE node-DMA engine is deferred; the journal DMA stays |
+| R2-8 | Full SSE FI evaluation before production keys | A hard gate; silicon glitch/laser evaluation cannot run here |
+| R2-11 | Counter in a tamper-resistant secure element | `STS_COUNTER` mirrors the SE; the AON domain loses the counter |
+| R2-15 | Vault zeroize: one strobe, per-slot readback, latch on failure | Zeroize verification is part of the SSE/vault contract |
 
 ## Context
 
@@ -81,15 +92,21 @@ Negative:
 - Every new register must be regenerated and drift-checked in three
   repositories; a schema mistake breaks all of them.
 - **The SSE is now the single highest-value fault target:** it holds DMA, key
-  slots, the MAC, BDS state, the counter and the comparator. A fault anywhere
-  in it is a signing-key fault. The FI evaluation level, redundancy area and
-  access-control matrix are not yet defined.
+  slots, the MAC, BDS state, the counter interface and the comparator. A fault
+  anywhere in it is a signing-key fault. Full FI evaluation is a locked gate
+  *(R2-8)* - analysis, simulation, then silicon glitch/laser where available -
+  so production keys are blocked until the silicon part is done; the
+  redundancy budget (area) and access-control matrix are still undefined.
 - A bus-mastering SSE needs hardware range checks so a compromised descriptor
-  ring cannot aim it at the key vault or the boot image.
+  ring cannot aim it at the key vault or the boot image. Node-store DMA is
+  deferred *(R2-6)*, which reduces the near-term surface.
+- The secure element *(R2-11)* is an external dependency for the counter: a
+  bus, an authentication mechanism and a failure policy are needed.
+- Vault zeroize verification *(R2-15)* adds per-slot readback and a sticky
+  fault to the hardware contract.
 - Datapath area is large: the estimate for a full multi-algorithm datapath is
   100-300k LUTs (`FIRMWARE_REQUIREMENTS.md:342-347`), so FPGA bring-up will be
   partial.
-- The always-on counter domain adds retention, backup-battery and CDC concerns.
 
 ## Alternatives considered and rejected
 

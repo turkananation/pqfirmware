@@ -20,6 +20,21 @@ No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
 | NVM 4 KiB pages, ≥ 100k cycles, atomic writes, ≥ 64 journal pages (7) | Wear-leveled page arena; the wear figure is arithmetic over those numbers |
 | Exhaustion: latch, propose re-key, ceremony approves (8) | The exhaustion flag is sticky; REKEY is a ceremony-gated command |
 
+Round 2 (2026-12-23), `R2-n`:
+
+| Id | Locked decision | Consequence for this ADR |
+| ---: | --- | --- |
+| R2-1 | One shared journal arena with per-key quotas and wear accounting | The arena map and wear counters are per key, not per device only |
+| R2-2 | Keep 8 KiB `SimNvm`, add a page/wear decorator | Tests exercise 4 KiB pages, erase cycles and atomic writes without a new model |
+| R2-3 | OTP budget per set, capped at 256 B per key, recorded at provisioning | The floor is finite per key and the sum must fit the OTP window |
+| R2-4 | Re-key by PQFoundry custody ceremony | The device cannot self-re-key |
+| R2-5 | Exhausted key retained verify-only | Verification survives; signing stops |
+| R2-6 | External node store: firmware HAL driver first, SSE DMA later | The near-term implementation is a HAL driver |
+| R2-7 | Attestation key is stateful LMS/XMSS | It consumes a journal quota and needs exhaustion handling |
+| R2-8 | Full SSE FI evaluation before production keys | Production keys are gated on an evaluation that cannot run on this host |
+| R2-11 | Counter in a tamper-resistant secure element | No battery-backed counter; a new external component and bus |
+| R2-13 | PUF fallback is one-way | The OTP root switch is permanent |
+
 ## Context
 
 A stateful hash-based signature is one-time per leaf. Signing twice with the
@@ -83,16 +98,22 @@ Negative:
 
 - Two slot writes per signature (2 KiB with the expanded record) plus two syncs,
   so NVM wear is two page programs per signature and the latency is NVM-bound.
-  With a 64-page wear-leveled arena of ≥ 100k-cycle pages, the arithmetic
-  lifetime is ≈ 3.2 million signatures.
+  With a 64-page shared, wear-leveled arena of ≥ 100k-cycle pages and per-key
+  quotas *(R2-1)*, the arithmetic lifetime is ≈ 3.2 million signatures
+  device-wide.
 - A reservation that is never signed still consumes an index; availability
   decreases with every crash.
-- The external node store needs a DMA path, a bus controller and a compaction
-  policy that do not exist today.
+- The external node store is driven by the firmware HAL first *(R2-6)*, so the
+  SSE DMA path is deferred and the CPU pays the node-copy cost initially.
 - Supporting `h=25` is a correctness commitment with a very high cold-start
   cost (minutes of tree hashing), not a low-latency feature.
-- The re-key path is now a ceremony dependency: an exhausted device without a
-  ceremony authority cannot sign again.
+- The re-key path is a PQFoundry custody dependency *(R2-4)*: an exhausted
+  device cannot sign again without the ceremony, and the old key stays
+  verify-only *(R2-5)*.
+- The attestation key now consumes state too *(R2-7)*, so an attestation-tree
+  exhaustion can stop attestation independently of signing.
+- Production keys are gated on a full SSE fault-injection evaluation *(R2-8)*,
+  including silicon glitch/laser testing that cannot run here.
 
 ## Alternatives considered and rejected
 

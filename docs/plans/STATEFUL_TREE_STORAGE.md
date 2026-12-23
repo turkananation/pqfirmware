@@ -34,7 +34,7 @@ where a later section describes an older idea, the locked row wins.
 
 | # | Locked decision | Consequence in this design | Closes |
 | ---: | --- | --- | --- |
-| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | Floor is exact when the counter exists and never worse than OTP; counter lives in the always-on domain | Old §9 Q1 |
+| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | Floor is exact when the counter exists and never worse than OTP; the counter is held by a tamper-resistant secure element (R2-11) and survives every zeroize reset | Old §9 Q1 |
 | 2 | OTP block size is a per-parameter-set policy recorded in key metadata, not one global constant | Journal header carries `floor_block_log2`; `kFloorBlockSize` becomes a default, not the policy | Old §9 Q1 (block size) |
 | 3 | All SP 800-208 sets are supported for signing, which requires the external node store and BDS for `h = 20/25` | BDS + node store are mandatory, not optional; `h = 25` is supported, not "impractical" | Old §9 Q2 |
 | 4 | Node store uses both media by height: on-chip NVM for small trees, authenticated external NVM for large trees | One `INvm`-like interface with two backends and a height threshold | Old §9 Q3 |
@@ -52,6 +52,25 @@ where a later section describes an older idea, the locked row wins.
 
 Details that follow from the locked rows and are still implementation choices
 are marked *(proposal)* in place.
+
+### 0.1.1 Round 2 (2026-12-23)
+
+The owner locked a second round. Entries are numbered `R2-n` to avoid colliding
+with the first table; decisions not listed here are recorded in
+`KEY_MANAGEMENT.md` §0.1.
+
+| Id | Locked decision | Consequence here | Closes |
+| ---: | --- | --- | --- |
+| R2-1 | Journal arena: one shared physical arena with per-key quotas and wear accounting | The ≥ 64-page arena is shared (not per key); a directory maps each key's logical slots to physical pages and tracks quota and wear per key | §9 Q1 |
+| R2-2 | Host NVM model: keep the 8 KiB `SimNvm` and add a page/wear decorator (4 KiB pages, erase cycles, atomic writes) | Tests keep the existing model behind a decorator; no model enlargement is needed | §9 Q2 |
+| R2-3 | OTP budget per set is computed from height and block size, capped at 256 bytes per key, and recorded at provisioning | The floor bits per key are finite; the sum over keys plus root/lifecycle must fit the 2048-byte OTP window | §9 Q3 |
+| R2-4 | Re-key is authorized and provisioned by a PQFoundry custody ceremony | An exhausted device cannot re-key itself | §9 Q4 |
+| R2-5 | An exhausted key is retained verify-only after re-key | Public verification material survives; signing stops | §9 Q4 |
+| R2-6 | External node store: firmware HAL driver first, SSE DMA later | The HAL driver phase precedes the SSE node-DMA phase | (new) |
+| R2-7 | Attestation key is stateful LMS/XMSS | Its index needs its own journaling, rollback protection, exhaustion/re-key handling, and certificate storage/revocation must be defined | §9 Q6 |
+| R2-8 | Full SSE fault-injection evaluation (analysis, simulation, then silicon glitch/laser where available) before any production key enters the SSE | A hard gate before production keys; the silicon part is hardware-blocked | §9 Q7 |
+| R2-11 | The monotonic counter is held in a tamper-resistant secure element; no battery-backed AON counter | Counter retention is the secure element's job; the AON domain keeps tamper/OTP only | §9 (counter retention) |
+| R2-13 | PUF fallback is a one-way switch to the OTP root after a provisioning flag or repeated unstable boots | The fallback is irreversible | - |
 
 ## 1. What is state, and what only looks like state
 
@@ -342,6 +361,14 @@ a bit-per-block floor cannot represent them at all; the hardware counter is
 then the only exact floor and OTP is a coarse backstop. This is why the block
 size is metadata per key *(locked 2)*.
 
+Locked R2-3 caps each key's floor allocation at **256 bytes (2048 bits)** and
+records the computed budget at provisioning. Arithmetic: at `h=20` a block of
+512 leaves fits the cap exactly; at `h=25` the cap forces a block of at least
+16,384 leaves (`2^25 / 2048`). The cap is a maximum, not an allocation: eight
+keys at 256 B would consume the entire 2048-byte OTP window, leaving nothing
+for the root, PUF helper, lifecycle and SVN. The per-key budgets must be
+summed at provisioning and the sum must fit.
+
 ### 5.5 Locked: expanded `NvmJournal` record v1 (1,024 bytes per slot)
 
 Locked decision 6: since nothing has been released, the format is **redefined
@@ -425,14 +452,14 @@ that to a device NVM; it is a production proposal, not the host model.
 | On-chip node store | 16 | 64 KiB | Small trees (`h <= 10`) and cached child keys |
 | External node store | - | device-dependent | Large trees (`h >= 15`); 8,192 pages (32 MiB) per `h=20` tree |
 
-The journal arena is interpreted as **one shared 64-page arena** for all keys. If
-the owner means 64 pages *per key*, the total is 2 MiB and the map grows eight
-times; that is recorded as a new open question. Wear arithmetic in §6.1 assumes
-the shared arena.
+The journal arena is **one shared physical arena** with per-key quotas and wear
+accounting *(locked R2-1)*: a directory maps each key's two logical slots to
+physical pages, tracks each key's quota and records per-key wear. Wear is
+therefore charged to the key that caused it, not to the device as a whole.
 
-This cannot fit `SimNvm`'s 8,192 bytes (two pages). The host model must be
-enlarged or wrapped by a page/wear decorator before the locked NVM properties
-can be tested; the current tests exercise policy on 8 KiB only.
+The 8 KiB `SimNvm` is kept and wrapped by a **page/wear decorator** (4 KiB
+pages, erase-cycle accounting, atomic page writes) for tests *(locked R2-2)*;
+the host model itself does not change.
 
 ## 6. Wear, atomicity and power-loss recovery
 
@@ -455,6 +482,10 @@ the locked NVM properties:
 - the log rotates, so total page programs until wear-out is `W * E = 6.4e6`;
 - at two programs per signature the arena lasts **≈ 3.2 million signatures**
   (arithmetic from the locked numbers, not a measurement).
+
+Wear is accounted per key over the shared arena *(locked R2-1)*: the 3.2M
+figure is device-wide, and each key's quota bounds how much of it that key may
+consume. Quota values are not yet specified (see §9).
 
 Endurance is now specified; retention, program time and erase time are still
 **not specified in the source**. The OTP floor bit rate is one bit per block,
@@ -526,8 +557,11 @@ After reset the journal can be in exactly one of:
 6. **Lost** - both invalid but not erased: `kNotInitialized`; the KeySlot stays
    usable but the key must be retired by policy.
 7. **Exhausted** - the index space is used up: the record is latched, no
-   signature is possible, and the device proposes a re-key. Signing resumes
-   only after the ceremony approves a new key and epoch *(locked 8)*.
+   signature is possible, and a re-key is proposed. A **PQFoundry custody
+   ceremony** authorizes it and provisions the new key and epoch *(locked 8,
+   R2-4)*. The exhausted key is retained **verify-only** afterwards
+   *(locked R2-5)*. Whether its secret state is also zeroized is not stated by
+   the decision; see §9.
 
 ## 7. Read/write amplification and latency budgets
 
@@ -579,12 +613,13 @@ correctness commitment, not a low-latency one.
 
 | Function | Where | Why | Source |
 | --- | --- | --- | --- |
-| Monotonic floor (exact) | **Hardware** counter in the AON domain, never cleared by zeroize reset *(locked 1)* | Software cannot resist rollback of its own storage | `FIRMWARE_REQUIREMENTS.md:214-229`, `LMS_XMSS.md` §8.3-8.4 |
+| Monotonic floor (exact) | **Hardware** counter in a tamper-resistant secure element *(locked 1, R2-11)*, never cleared by zeroize reset | Software cannot resist rollback of its own storage | `FIRMWARE_REQUIREMENTS.md:214-229`, `LMS_XMSS.md` §8.3-8.4 |
 | OTP block floor | Hardware OTP + firmware policy; block size in key metadata *(locked 2)* | OTP is one-way hardware; policy is firmware | `nvm_journal.cpp:198-252` |
 | Index comparator | Hardware, redundant + FI-guarded | A single fault on a compare can sign a stale leaf | `FIRMWARE_REQUIREMENTS.md:251-255`, `journal_handoff.cpp:28-78` |
 | Key slots and zeroize | Hardware vault (8 × 64 B) + firmware table *(locked 11)* | Secrets must not cross into general RAM | `key_slot_table.hpp:4-8`, `register_schema.toml:265-295` |
 | Journal MAC | Hardware HMAC engine | Key never leaves the vault | `nvm_journal.hpp:38-55` |
 | Auth-path cache and BDS state | Hardware SRAM, SSE-owned *(locked 15)* | Fast, zeroized on tamper | `FIRMWARE_REQUIREMENTS.md:241-247` |
+| External node store driver | Firmware HAL driver first, SSE DMA later *(locked R2-6)* | Bring-up simplicity; DMA moves CPU load off the core later | `i_nvm.hpp:17-35` |
 | Journal record encode/decode and recovery policy | Firmware | Policy, testable in host sim | `nvm_journal.cpp` |
 | HSS index vector and per-level exhaustion | Firmware (hardware mirrors the floor) | 256-bit carry logic | `pqcore-lms/src/state.rs:88-206` |
 | Traversal scheduling (BDS/fractal) | Firmware, hash batches to accelerator | Index-dependent scheduling | `LMS_XMSS.md` §5.2-5.3 |
@@ -593,33 +628,43 @@ correctness commitment, not a low-latency one.
 
 ## 9. Open questions for the owner
 
-Resolved by the 2026-12-23 lock: floor mechanism and block size (Q1), supported
-parameter sets (Q2), node-store media (Q3), BDS `k` (Q4), journal version and
-migration (Q5), NVM endurance and page size (Q6), exhaustion policy (Q7). The
-root, KDF, vault, attestation, session and backup questions are resolved in
-`KEY_MANAGEMENT.md`.
+Resolved by the 2026-12-23 lock (round 1): floor mechanism and block size (Q1),
+supported parameter sets (Q2), node-store media (Q3), BDS `k` (Q4), journal
+version and migration (Q5), NVM endurance and page size (Q6), exhaustion policy
+(Q7). The root, KDF, vault, attestation, session and backup questions are
+resolved in `KEY_MANAGEMENT.md`.
 
-New questions created by the locked decisions:
+Resolved by round 2: arena sharing (shared, per-key quotas - R2-1), host NVM
+model (decorator over the 8 KiB model - R2-2), OTP budget (per-set, capped at
+256 B, recorded at provisioning - R2-3), re-key ownership (PQFoundry custody
+ceremony - R2-4), exhausted-key retention (verify-only - R2-5), attestation-key
+algorithm (stateful LMS/XMSS - R2-7), SSE FI evaluation (full evaluation before
+production keys - R2-8), counter retention (secure element - R2-11).
 
-1. **Journal arena sharing.** Is the ≥ 64-page wear-leveling arena shared by all
-   keys (this document's assumption, 256 KiB) or per key (2 MiB)? The size and
-   the wear arithmetic differ eightfold.
-2. **Host NVM model.** `SimNvm` is 8 KiB and byte-addressable; the locked NVM is
-   4 KiB pages, atomic writes and ≥ 64 pages of journal. Should the host model
-   grow, or should a page/wear decorator be added for tests?
-3. **OTP budget per parameter set.** With block sizes recorded per key, how
-   many OTP bits may each key consume, given the shared 32-word floor window
-   and the PUF helper/lifecycle/root words?
-4. **Re-key ceremony ownership.** Who authorizes a re-key, where is the new key
-   provisioned, and is the exhausted key retained for verification only?
-5. **External node-store controller.** Which bus (SPI/QSPI/other) and who owns
-   the driver - the firmware HAL or the SSE DMA engine?
-6. **Attestation-key algorithm.** If the per-device attestation key
-   *(locked 12)* is a stateful LMS/XMSS key, its index must be journaled; a
-   stateless algorithm would avoid that. Which is intended?
-7. **SSE attack surface.** Approving the whole block *(locked 15)* makes the
-   SSE the highest-value fault target; what FI evaluation level is required
-   before it holds production keys?
+Remaining and new questions:
+
+1. **OTP budget sum.** Each key can claim up to 256 B, but the whole OTP window
+   is 2048 B and also holds the root, PUF helper, lifecycle and SVN. What is the
+   per-device budget split, and who enforces the sum at provisioning?
+2. **Attestation-key journaling.** Which journal/quota does the stateful
+   attestation key use (its own key id in the shared arena?), how is its
+   rollback protected, and what happens when it exhausts? Where is its
+   certificate chain stored and how is it revoked?
+3. **Secure-element interface.** Which secure element, over which bus
+   (I2C/SPI), with what protocol? What happens when the SE is absent or fails -
+   fail closed? What is the per-reservation latency, the counter's own wear
+   limit, and is the SE itself attested?
+4. **Exhausted-key secret handling.** "Retained verify-only" is recorded; is
+   the secret state zeroized after the re-key, and is the final index kept for
+   audit?
+5. **External node-store bus.** The HAL driver comes first *(R2-6)*; which bus
+   (SPI/QSPI/other) and controller?
+6. **Wear quota policy.** With per-key quotas *(R2-1)*, what quota does each key
+   get and who charges wear - firmware or the arena directory in the SSE?
+7. **PUF instability threshold.** "Repeated unstable boots" *(R2-13)* needs a
+   count and an owner; is the switch recorded in OTP forever?
+8. **Attestation certificate chain size.** A manufacturer chain for a stateful
+   LMS/XMSS attestation key may not fit the on-chip NVM; where does it live?
 
 ## 10. Non-claims
 

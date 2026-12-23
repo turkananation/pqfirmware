@@ -35,7 +35,7 @@ later sections describe how the design implements them.
 
 | # | Locked decision | Consequence for this plan | Closes |
 | ---: | --- | --- | --- |
-| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max; the AON counter is never cleared by a zeroize reset | `STS_FLOOR` reports the max; the counter domain is always-on and only a power-on reset reloads it | §9 item 4 |
+| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max; the AON counter is never cleared by a zeroize reset | `STS_FLOOR` reports the max; the counter lives in the secure element (R2-11) and survives every zeroize reset | §9 item 4 |
 | 2 | OTP block size is per-parameter-set metadata | New `STS_FLOOR_BLOCK` register (0x0D0) and `floor_block_log2` in the journal header | - |
 | 3 | All SP 800-208 sets are supported for signing | Node-store DMA and BDS are mandatory; `h=25` is a supported (slow) path | - |
 | 4 | Node store uses both media by height | `STS_NODE_MEDIA` bit (on-chip / external) plus `STS_NODE_ADDR/LEN` | `STATEFUL_TREE_STORAGE.md` §9 Q3 |
@@ -47,6 +47,21 @@ later sections describe how the design implements them.
 | 15 | The whole SSE register block is approved, including SSE-owned journal DMA, BDS state and opcodes 0x0100-0x0130 | The SSE is the highest-value fault target; FI countermeasures and access control are mandatory, not optional | §9 items 1, 2, 3, 6 |
 
 Consequences that need owner attention are listed in §9.1.
+
+### 0.1.1 Round 2 (2026-12-23)
+
+Entries are numbered `R2-n` to avoid colliding with the first table; decisions
+not listed here are recorded in `KEY_MANAGEMENT.md` §0.1.
+
+| Id | Locked decision | Consequence for this plan | Closes |
+| ---: | --- | --- | --- |
+| R2-1 | Journal arena: one shared physical arena with per-key quotas and wear accounting | The SSE/NVM directory tracks quota and wear per key; no new MMIO is required (firmware policy) | Arena sharing |
+| R2-2 | Host NVM model: keep 8 KiB `SimNvm` + page/wear decorator | The H1 model wraps `SimNvm`; the simulator does not grow | - |
+| R2-4 | Re-key authorized and provisioned by a PQFoundry custody ceremony | `STS_COMMAND` REKEY completes only with a ceremony-provided key and epoch; the device cannot self-authorize | Re-key ceremony |
+| R2-6 | External node store: firmware HAL driver first, SSE DMA later | The SSE node-DMA path moves to a later phase; the HAL driver is phase H1/H2 | - |
+| R2-8 | Full SSE FI evaluation (analysis, simulation, then silicon glitch/laser where available) before any production key enters the SSE | A hard gate before production keys; the silicon part is hardware-blocked here | FI evaluation |
+| R2-11 | Monotonic counter held by a tamper-resistant secure element; no battery-backed AON counter | The AON domain keeps tamper/OTP only; the SE is an external component with its own bus and failure policy | Counter retention |
+| R2-15 | Vault zeroize: one strobe for all slots, then per-slot readback verification; a failed check latches | `STS_ZEROIZE`/`KEY_VAULT_ZEROIZE` semantics include verification and a sticky fault | - |
 
 
 ## 1. The present hardware surface (measured)
@@ -162,7 +177,7 @@ sketched in `FIRMWARE_REQUIREMENTS.md:231-255`:
 
 | Function | Requirement source | Hardware or firmware |
 | --- | --- | --- |
-| Exact monotonic floor | `FIRMWARE_REQUIREMENTS.md:214-229` | Hardware counter in the AON domain, max'd with the OTP floor *(locked 1)* |
+| Exact monotonic floor | `FIRMWARE_REQUIREMENTS.md:214-229` | Counter in a tamper-resistant secure element *(R2-11)*, max'd with the OTP floor *(locked 1)* |
 | OTP block floor fallback | `:214-229` | Hardware OTP + firmware policy; block size per key *(locked 2)* |
 | Reserve-before-sign durable ordering | FR-STS-01/02/05 | Hardware write ordering + firmware protocol |
 | Redundant, FI-guarded index comparator | `:251-255` | Hardware *(locked 15)* |
@@ -181,7 +196,7 @@ sketched in `FIRMWARE_REQUIREMENTS.md:231-255`:
  MMIO  <--->|  csr (schema-mapped), irq                                |
  NVM   <--->|  journal_dma master (read/write/erase), node store        |
  OTP   <--->|  floor reader/burner (one-way)                            |
- counter<-->|  monotonic counter (AON domain)                          |
+ counter<-->|  monotonic counter (secure element, R2-11)              |
  hash  <--->|  hmac_sha256 + keccak/sha256 kernel ports                 |
  keys  <--->|  key vault port (write-only data, slot index, zeroize)   |
  tamper<---|  tamper sources, zeroize request                         |
@@ -234,8 +249,8 @@ extend it to what an implementer needs.
 | 0x094 | `STS_KEY_SLOT` | RW | 0 | state key slot (key vault handle) |
 | 0x098 | `STS_MAC_KEY_SLOT` | RW | 0 | journal MAC key slot |
 | 0x09C-0x0A0 | `STS_EPOCH0..1` | RW | 0 | ceremony epoch, u64 |
-| 0x0A4 | `STS_ZEROIZE` | WO | - | magic `0x53545A31` ("STZ1") |
-| 0x0A8-0x0AC | `STS_COUNTER0..1` | RO | 0 | hardware monotonic counter, u64 |
+| 0x0A4 | `STS_ZEROIZE` | WO | - | magic `0x53545A31` ("STZ1"); one strobe zeroizes all vault slots, then each slot is read back; a failure latches `STS_STATUS.FAULT` *(R2-15)* |
+| 0x0A8-0x0AC | `STS_COUNTER0..1` | RO | 0 | mirror of the secure-element monotonic counter, u64 *(R2-11)* |
 | 0x0B0 | `STS_JOURNAL_ADDR` | RW | 0 | NVM byte offset of slot A |
 | 0x0B4 | `STS_JOURNAL_LEN` | RW | 2048 | bytes (two slots) |
 | 0x0B8 | `STS_NODE_ADDR` | RW | 0 | node-store base |
@@ -416,22 +431,27 @@ the portable bytes reports `Unsupported`.
 
 | Domain | Contents | Clock | Reset | Power |
 | --- | --- | --- | --- | --- |
-| PD_AON | monotonic counter, OTP array, tamper detectors, always-on timer | 32 kHz or backup | POR only | battery/always-on |
+| PD_AON | OTP array, tamper detectors, always-on timer | 32 kHz or backup | POR only | always-on |
 | PD_CORE | CPU, SRAM, FIPS FSM, SSE control | system clock | POR, warm, zeroize, watchdog | switchable |
 | PD_CRYPTO | Keccak, SHA-256/512, NTT, HMAC | system or crypto clock | POR, zeroize (not warm) | separately gateable |
-| PD_IO | NVM controller + journal DMA, UART/SPI, mailbox | bus clock | POR, warm | switchable |
+| PD_IO | NVM controller + journal DMA, UART/SPI, mailbox, secure-element bus | bus clock | POR, warm | switchable |
+
+The monotonic counter is no longer an AON-domain register: a tamper-resistant
+secure element holds it *(locked R2-11)*. The SE is an external part on the
+PD_IO bus (I2C/SPI - **not specified in the source**), with its own power and
+retention.
 
 Rules:
 
 1. The monotonic counter is never reset by a zeroize reset *(locked 1)*;
    otherwise a tamper response would roll the floor back, which is exactly the
-   attack (`LMS_XMSS.md` §8.3). Only a power-on reset may clear it, and even
-   then the non-volatile value must be reloaded.
+   attack (`LMS_XMSS.md` §8.3). The secure element owns its retention; a
+   zeroize reset must not issue a counter-clear command to it.
 2. A zeroize reset clears the key vault, the auth-path cache and the CSP SRAM,
    and latches `ZEROIZED`; a warm reset does not clear the counter.
-3. CDC: the AON counter and OTP data cross into PD_CORE through synchronizers
-   in the target wrapper. The requirement already places clock/reset
-   generation in a wrapper with a CDC boundary, not in the core RTL
+3. CDC: OTP data and the secure-element bus cross into PD_CORE through
+   synchronizers in the target wrapper. The requirement already places
+   clock/reset generation in a wrapper with a CDC boundary, not in the core RTL
    (`FIRMWARE_REQUIREMENTS.md:359-361`).
 4. Power gating PD_CRYPTO must not lose key state; keys live in PD_CORE/vault,
    never in a gated domain.
@@ -487,8 +507,8 @@ PQCore hardware milestones (`HARDWARE_ENABLEMENT.md:121-129`).
 | Phase | Work | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- |
 | H0 Schema + model | Add SSE registers to `register_schema.toml`; regenerate; implement in `SimMmio`; sync header | `check-register-schema.sh` passes; `check-abi` passes; host tests cover access policy (RO/W1C/WO magic) | none |
-| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over a 4 KiB-page wear-leveled NVM model, OTP + counter floor, key-slot binding, re-key latch | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion latches and REKEY is refused without ceremony; wear arithmetic over 64 pages recorded | H0 |
-| H2 SSE RTL | CSR + comparator + counter + zeroize + FI countermeasures in SystemVerilog; Verilator harness | PQVerify checkpoint traces match golden for every register sequence; comparator fault injection latches, never signs; access control on every register is checked | H1 |
+| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over a page/wear decorator on the 8 KiB `SimNvm` *(R2-2)*, shared arena with per-key quotas *(R2-1)*, OTP floor + secure-element counter model *(R2-11)*, key-slot binding, vault zeroize readback *(R2-15)*, re-key latch, firmware-HAL node store driver *(R2-6)* | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion latches and REKEY is refused without a custody ceremony; wear arithmetic over 64 pages recorded | H0 |
+| H2 SSE RTL | CSR + comparator + counter interface + zeroize + FI countermeasures in SystemVerilog; Verilator harness | PQVerify checkpoint traces match golden for every register sequence; comparator fault injection latches, never signs; access control on every register is checked; FI analysis and simulation evidence recorded (silicon evaluation is a later, hardware-blocked gate *(R2-8)*) | H1 |
 | H3 Keccak datapath | Keccak-f[1600] + sponge RTL | Bit-exact against `pqcore-hash` golden vectors (`KERNEL_SPEC.md:43-52`) | H2 |
 | H4 SHA-256 + NTT | SHA-256 compression, NTT/INTT | Bit-exact against PQCore portable kernels; ML-KEM/ML-DSA differential tests | H3 |
 | H5 FPGA build | iCE40 and ECP5 bitstreams | Timing closes; resource report recorded; bitstream reproducible | H4 |
@@ -505,30 +525,37 @@ All six items this plan previously asked the owner to approve are now locked
 | SSE register block at 0x040-0x0D4, additive within ABI 1 | Approved *(locked 15)* |
 | Journal DMA as a bus master owned by the SSE | Approved *(locked 15)* |
 | BDS state owned by the SSE, node store behind the DMA engine | Approved *(locked 15)* |
-| Monotonic counter in the always-on domain, never cleared by zeroize reset | Approved *(locked 1)* |
+| Monotonic counter held by a secure element, never cleared by zeroize reset | Approved *(locked 1, R2-11)* |
 | BDS default | `k = 4` *(locked 5)* |
 | Descriptor opcode range 0x0100-0x0130 | Approved *(locked 15)* |
 
 ### 9.1 New consequences that need owner attention
 
-1. **Attack surface.** The SSE now owns DMA, key slots, the MAC, BDS state, the
-   counter and the comparator. A fault in any of them is a signing-key fault.
-   The FI evaluation level, redundancy budget (area) and access-control matrix
-   are not yet defined; they must be before the SSE holds production keys.
+Round-2 decisions resolved four of the six items below (FI evaluation, arena
+sharing, re-key ceremony, counter retention). What remains:
+
+1. **Attack surface.** The SSE owns DMA, key slots, the MAC, BDS state, the
+   counter interface and the comparator. A fault in any of them is a
+   signing-key fault. Full FI evaluation is now a locked gate *(R2-8)*:
+   analysis, simulation, then silicon glitch/laser where available. The
+   silicon part cannot run on this host, so production keys remain blocked
+   until it does. The redundancy budget (area) and access-control matrix are
+   still not defined.
 2. **DMA privilege.** A bus-mastering SSE can read/write the journal region by
    design, but its descriptors must be range-checked so a compromised firmware
    ring cannot point it at the key vault or the boot image. The address check
-   belongs in hardware, not firmware.
-3. **Wear-leveling arena ownership.** Whether the ≥ 64-page journal arena is
-   shared across keys or per key changes the NVM size eightfold
-   (`docs/plans/STATEFUL_TREE_STORAGE.md` §9).
-4. **External node store bus.** The locked "both media" decision needs a bus
-   controller and a driver owner (firmware HAL or SSE DMA).
-5. **Re-key ceremony.** Locked decision 8 defines the gate but not who authorizes
-   it, where the new key is provisioned, or whether the exhausted key stays for
-   verification.
-6. **Counter retention.** The AON counter must survive power loss; its backup
-   (battery, FRAM, secure element) is not specified.
+   belongs in hardware, not firmware. Round 2 defers node-store DMA *(R2-6)*,
+   which reduces the near-term surface.
+3. **External node store bus.** The HAL driver comes first *(R2-6)*, so the bus
+   choice (SPI/QSPI/other) and the controller are still open, now owned by the
+   firmware HAL.
+4. **Secure-element interface.** Locked R2-11 introduces an external
+   tamper-resistant secure element for the counter. Its bus, protocol,
+   failure policy (fail closed when absent), per-reservation latency, own wear
+   limit and attestation are all undefined.
+5. **Vault zeroize verification.** R2-15 requires per-slot readback after one
+   strobe; the host model must implement the verification and the sticky fault,
+   and the hardware must expose it.
 
 
 ## 10. Non-claims
