@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "protocol-v1",
+  "comment": "Golden command transcript. Request frames are replayed unchanged through the host command session and the RV32 qemu UART transport; both must reproduce the response bytes exactly. Responses were recorded from the real session (never hand-written) and are re-checked on RV32 independently. The commands are echo and version: they exercise framing, CRC, sequence/replay acceptance, dispatch and response framing without a signature, so the bytes are platform-independent.",
+  "entries": [
+    {
+      "name": "echo-request",
+      "request": "5046010100000001000d00000001636f6e666f726d616e6365380379aa",
+      "response": "5046010200000001000b0000636f6e666f726d616e636518efc2bf"
+    },
+    {
+      "name": "version-request",
+      "request": "504601010000000200020000000220a36c9d",
+      "response": "50460102000000020004000000020000fd4eee46"
+    },
+    {
+      "name": "echo-long-request",
+      "request": "5046010100000003004200000001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f7b24f8cb",
+      "response": "504601020000000300400000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fe84e0ff0"
+    }
+  ]
+}

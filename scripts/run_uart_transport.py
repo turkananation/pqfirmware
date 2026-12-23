@@ -77,6 +77,7 @@ def parse_frames(data):
             "kind": kind,
             "sequence": sequence,
             "payload": data[offset + HEADER_BYTES:end],
+            "raw": data[offset:end + CRC_BYTES],
         })
         offset = end + CRC_BYTES
     return frames

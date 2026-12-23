@@ -1,0 +1,381 @@
+# Tier-1 firmware CI: one job per capability, each running a real target.
+#
+# Runs on Ubuntu 24.04, the platform the setup guide was measured on
+# (docs/SETUP.md). Action versions are pinned to full commit SHAs with the
+# released tag in a trailing comment - SHA pinning is required before a
+# workflow is trusted for supply-chain security, and this file follows the
+# same pins as .github/workflows/ci.yml.
+#
+# Toolchain pinning: ubuntu-24.04 selects the GCC version and every job logs
+# it. The Rust toolchain is pinned to 1.100.0 (docs/ROADMAP.md decision 7) and
+# the PQCore sibling is cloned next to this repository exactly like ci.yml's
+# qemu job does; the checkout should be pinned to a commit instead of the
+# default branch.
+#
+# Every job writes its raw log and a JSON verdict under artifacts/ and uploads
+# them. The evidence is emulation only: qemu is not the PQForge device and the
+# host process is not the target CPU. No timing, power, side-channel or
+# certification claim is made anywhere.
+#
+# Per-job purpose, artifacts, toolchains, runtime and local commands are in
+# docs/CI.md.
+
+name: Firmware CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot-matrix:
+    name: Boot matrix (${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [host_sim, qemu_riscv32, qemu_riscv64, qemu_arm_mps2]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+          g++ --version
+          make --version
+      - name: Install RISC-V cross toolchain and QEMU
+        if: matrix.platform == 'qemu_riscv32' || matrix.platform == 'qemu_riscv64'
+        run: |
+          sudo apt-get install -y \
+            gcc-riscv64-unknown-elf qemu-system-misc
+          riscv64-unknown-elf-g++ --version
+          qemu-system-riscv32 --version
+          qemu-system-riscv64 --version
+      - name: Install ARM cross toolchain and QEMU
+        if: matrix.platform == 'qemu_arm_mps2'
+        run: |
+          sudo apt-get install -y \
+            gcc-arm-none-eabi qemu-system-arm
+          arm-none-eabi-g++ --version
+          qemu-system-arm --version
+      - name: Install pinned Rust toolchain
+        if: matrix.platform == 'qemu_riscv32' || matrix.platform == 'qemu_riscv64'
+        # Same pin as ci.yml. The RV64 image builds the shim for the installed
+        # riscv64gc Linux target as a no_std staticlib (medany code model), so
+        # both targets are installed here.
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf \
+            --target riscv64gc-unknown-linux-gnu
+          rustup default 1.100.0
+          cargo --version
+      - name: Clone PQCore sibling
+        if: matrix.platform == 'qemu_riscv32' || matrix.platform == 'qemu_riscv64'
+        # The RV32/RV64 shim's Cargo path dependencies resolve to ../pqcore.
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Boot and assert the platform matrix
+        run: python3 scripts/ci/boot_matrix.py --platform ${{ matrix.platform }}
+      - name: Upload boot log and stack high-water
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-matrix-${{ matrix.platform }}
+          path: artifacts/boot-matrix/
+          if-no-files-found: warn
+
+  live-pqcore:
+    name: Live PQCore suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+          g++ --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf
+          rustup default 1.100.0
+          cargo --version
+      - name: Clone PQCore sibling
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Run the live-PQCore suite and publish the check count
+        run: python3 scripts/ci/live_pqcore.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-pqcore
+          path: artifacts/live-pqcore/
+          if-no-files-found: warn
+
+  capability-demo:
+    name: Capability demo table
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+          g++ --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf
+          rustup default 1.100.0
+      - name: Clone PQCore sibling
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Measure the C ABI matrix and publish the table
+        run: python3 scripts/ci/capability_demo.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capability-demo
+          path: artifacts/capability-demo/
+          if-no-files-found: warn
+
+  protocol-conformance:
+    name: Protocol conformance (host + RV32)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host and RISC-V toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 \
+            gcc-riscv64-unknown-elf qemu-system-misc
+          riscv64-unknown-elf-g++ --version
+          qemu-system-riscv32 --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf
+          rustup default 1.100.0
+      - name: Clone PQCore sibling
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Build the RV32 image and the host replay tool
+        run: |
+          make -f Makefile.pqfw firmware-riscv32
+          make -f Makefile.pqfw -f tools/protocol_conformance/host.mk \
+            protocol-conformance-host
+      - name: Replay the golden transcript and diff
+        run: python3 scripts/ci/protocol_conformance.py --rv32 --self-test
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protocol-conformance
+          path: artifacts/protocol-conformance/
+          if-no-files-found: warn
+
+  attestation-e2e:
+    name: Attestation end-to-end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host and RISC-V toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 \
+            gcc-riscv64-unknown-elf qemu-system-misc \
+            g++-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
+          riscv64-unknown-elf-g++ --version
+          riscv64-linux-gnu-g++ --version
+          qemu-system-riscv32 --version
+          qemu-riscv64 --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf \
+            --target riscv64gc-unknown-linux-gnu
+          rustup default 1.100.0
+          cargo --version
+      - name: Clone PQCore sibling
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Build PQCore C ABI (independent verifier)
+        run: make -f Makefile.pqfw pqcore-engine
+      - name: Capture, verify and cross-check the quote
+        run: python3 scripts/ci/attestation_e2e.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation-e2e
+          path: artifacts/attestation-e2e/
+          if-no-files-found: warn
+
+  measure-budget:
+    name: Stack budget (host + RV32 + RV64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host and RISC-V toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 \
+            gcc-riscv64-unknown-elf qemu-system-misc
+          riscv64-unknown-elf-g++ --version
+          qemu-system-riscv32 --version
+          qemu-system-riscv64 --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target riscv32imac-unknown-none-elf \
+            --target riscv64gc-unknown-linux-gnu
+          rustup default 1.100.0
+          cargo --version
+      - name: Clone PQCore sibling
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Measure every platform and compare with the budget table
+        run: |
+          python3 scripts/ci/measure_budget.py --self-test
+          python3 scripts/ci/measure_budget.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measure-budget
+          path: artifacts/measure-budget/
+          if-no-files-found: warn
+
+  fault-injection:
+    name: Fault injection and power loss
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+          g++ --version
+      - name: Run the fault-injection and power-loss matrices
+        run: python3 scripts/ci/fault_injection.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fault-injection
+          path: artifacts/fault-injection/
+          if-no-files-found: warn
+
+  verilator-cosim:
+    name: Verilator co-simulation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain and Verilator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential verilator
+          g++ --version
+          verilator --version
+      - name: Clone PQCore sibling (CSR model lives there)
+        run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+      - name: Build the CSR model and run the co-simulation suite
+        run: |
+          mkdir -p artifacts/verilator-cosim
+          make -f Makefile.pqfw test-verilator-cosim 2>&1 | tee artifacts/verilator-cosim/test-verilator-cosim.log
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verilator-cosim
+          path: artifacts/verilator-cosim/
+          if-no-files-found: warn
+
+  cross-arch:
+    name: Cross architecture (aarch64, s390x big-endian, Cortex-M3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cross toolchains and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 \
+            g++-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user \
+            g++-s390x-linux-gnu libc6-dev-s390x-cross \
+            gcc-arm-none-eabi qemu-system-arm
+          aarch64-linux-gnu-g++ --version
+          s390x-linux-gnu-g++ --version
+          arm-none-eabi-g++ --version
+          qemu-aarch64 --version
+          qemu-s390x --version
+          qemu-system-arm --version
+      - name: Build and run under user-mode and system emulation
+        run: |
+          mkdir -p artifacts/cross-arch
+          make -f Makefile.pqfw run-firmware-aarch64 \
+            run-firmware-s390x run-firmware-arm-cortexm3 \
+            2>&1 | tee artifacts/cross-arch/cross-arch.log
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cross-arch
+          path: artifacts/cross-arch/
+          if-no-files-found: warn
+
+  abi-surface:
+    name: ABI surface and vendored registers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+          g++ --version
+      - name: Clone the ABI sibling repositories
+        # check_abi_sync.py needs the real headers; a missing sibling fails
+        # rather than being skipped.
+        run: |
+          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+          git clone --depth 1 https://github.com/turkananation/pqforge_hal "$GITHUB_WORKSPACE/../pqforge_hal"
+          git clone --depth 1 https://github.com/turkananation/pqfoundry "$GITHUB_WORKSPACE/../pqfoundry"
+      - name: Check the ABI mirrors
+        run: |
+          mkdir -p artifacts/abi-surface
+          make -f Makefile.pqfw check-abi 2>&1 | tee artifacts/abi-surface/check-abi.log
+      - name: Check the vendored register header and provenance
+        run: |
+          scripts/sync-pqforge-hal-regs.sh --check \
+            2>&1 | tee artifacts/abi-surface/sync-regs-check.log
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abi-surface
+          path: artifacts/abi-surface/
+          if-no-files-found: warn

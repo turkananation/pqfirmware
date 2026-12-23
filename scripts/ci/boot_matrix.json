@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "comment": "Per-platform boot expectations. Every signature-matrix cell records exactly what the boot proves: an asserted line, or not-applicable with the reason and where the case is covered instead. The script never treats a missing line as a pass.",
+  "budget_bytes": 65536,
+  "platforms": {
+    "host_sim": {
+      "target": "run-firmware",
+      "machine": "x86-64 Linux host process (freestanding ELF, no heap)",
+      "console": false,
+      "required_lines": [],
+      "forbidden_patterns": ["FAIL", "ERROR"],
+      "stack_high_water": false,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {"not_applicable": "the host-sim boot runs the shared application session; it links no signed-image verification and no PQCore engine"},
+          "tampered_image": {"not_applicable": "same as valid_boot; covered on the host by the measure-pqcore LMS tamper rows and by test_rv32_secure_boot"}
+        },
+        "HSS": {
+          "valid_boot": {"not_applicable": "same as LMS valid_boot"},
+          "tampered_image": {"not_applicable": "same; covered on the host by the measure-pqcore HSS verify (tampered signature) row"}
+        },
+        "ML-DSA-65": {
+          "valid_boot": {"not_applicable": "same as LMS valid_boot"},
+          "tampered_image": {"not_applicable": "same; covered on the host by test_attestation and the measure-pqcore ML-DSA tamper rows"}
+        }
+      }
+    },
+    "qemu_riscv32": {
+      "target": "run-firmware-riscv32",
+      "machine": "qemu-system-riscv32 -machine virt (bare metal)",
+      "console": true,
+      "required_lines": [
+        "PQFirmware M1: RV32IMAC on qemu-system-riscv32 virt",
+        "secure boot: PASS (SHA3-256 + LMS)",
+        "secure boot: PASS (SHA3-256 + HSS)",
+        "secure boot: PASS (ML-DSA-65)",
+        "secure boot ML-DSA tamper check: PASS (rejected)",
+        "secure boot tamper check: PASS (rejected)",
+        "secure boot signature check: PASS (rejected)",
+        "secure boot fail-closed: PASS (null engine refused)",
+        "boot: PASS"
+      ],
+      "forbidden_patterns": ["FAIL", "ERROR", "corrupt image accepted", "bad signature accepted"],
+      "stack_high_water": true,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {"line": "secure boot: PASS (SHA3-256 + LMS)"},
+          "tampered_image": {"line": "secure boot tamper check: PASS (rejected)"},
+          "tampered_signature": {"line": "secure boot signature check: PASS (rejected)"}
+        },
+        "HSS": {
+          "valid_boot": {"line": "secure boot: PASS (SHA3-256 + HSS)"},
+          "tampered_image": {"not_applicable": "the RV32 boot does not exercise a tampered HSS image; the host measure-pqcore matrix covers HSS verify (tampered signature)"}
+        },
+        "ML-DSA-65": {
+          "valid_boot": {"line": "secure boot: PASS (ML-DSA-65)"},
+          "tampered_image": {"line": "secure boot ML-DSA tamper check: PASS (rejected)"}
+        }
+      }
+    },
+    "qemu_riscv64": {
+      "target": "run-firmware-riscv64",
+      "machine": "qemu-system-riscv64 -machine virt (bare metal)",
+      "console": true,
+      "required_lines": [
+        "PQFirmware M1: RV64GC on qemu-system-riscv64 virt",
+        "secure boot: PASS (SHA3-256 + LMS)",
+        "secure boot: PASS (SHA3-256 + HSS)",
+        "secure boot: PASS (ML-DSA-65)",
+        "entropy: test source OK, DRBG operational: PASS",
+        "boot: PASS"
+      ],
+      "forbidden_patterns": ["FAIL", "ERROR"],
+      "stack_high_water": true,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {"line": "secure boot: PASS (SHA3-256 + LMS)"},
+          "tampered_image": {"not_applicable": "the RV64 boot has no tamper negatives (unlike RV32); the host measure-pqcore matrix and test_rv32_secure_boot cover them"}
+        },
+        "HSS": {
+          "valid_boot": {"line": "secure boot: PASS (SHA3-256 + HSS)"},
+          "tampered_image": {"not_applicable": "same as LMS tampered_image on RV64"}
+        },
+        "ML-DSA-65": {
+          "valid_boot": {"line": "secure boot: PASS (ML-DSA-65)"},
+          "tampered_image": {"not_applicable": "same as LMS tampered_image on RV64"}
+        }
+      }
+    },
+    "qemu_arm_mps2": {
+      "target": "run-firmware-arm-cortexm3",
+      "machine": "qemu-system-arm -machine mps2-an385 (bare metal, semihosting)",
+      "console": true,
+      "required_lines": [
+        "PQFirmware M1: Cortex-M3 on qemu-system-arm mps2-an385",
+        "console: ARM semihosting, no UART",
+        "boot: PASS"
+      ],
+      "forbidden_patterns": ["FAIL", "ERROR"],
+      "stack_high_water": false,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {"not_applicable": "the Cortex-M3 bring-up image runs the shared application session only; no signed-image verification is linked"},
+          "tampered_image": {"not_applicable": "same as valid_boot"}
+        },
+        "HSS": {
+          "valid_boot": {"not_applicable": "same as LMS valid_boot"},
+          "tampered_image": {"not_applicable": "same as LMS valid_boot"}
+        },
+        "ML-DSA-65": {
+          "valid_boot": {"not_applicable": "same as LMS valid_boot"},
+          "tampered_image": {"not_applicable": "same as LMS valid_boot"}
+        }
+      }
+    }
+  }
+}

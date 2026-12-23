@@ -46,6 +46,7 @@ CC or EUCC compliance result.
 | [PORTING.md](PORTING.md) | How to add a new BSP/platform |
 | [IMAGE_SIGNING.md](IMAGE_SIGNING.md) | How a signed boot image is produced and verified |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Build rules, code rules and the evidence-first contribution policy |
+| [CI.md](CI.md) | Every firmware CI job: what it proves, what it does not, artifacts, toolchains, runtime budget and local commands |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting and scope |
 | [../CHANGELOG.md](../CHANGELOG.md) | Milestones in Keep-a-Changelog form |
 
