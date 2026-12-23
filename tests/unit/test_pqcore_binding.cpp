@@ -466,9 +466,11 @@ void test_pqcore_key_service() {
   pqfw::crypto::KeyVault vault(
       table, pqfw::ByteSpan(storage.data(), storage.size()));
   pqfw::crypto::PqcoreKeyService key_service;
+  // OS_CSPRNG: pqcore refuses TestMock for key generation unless its
+  // internal test-entropy feature is on, which the C ABI does not forward.
   PQFW_CHECK(key_service
                  .bind(*api, module, vault,
-                       pqfw::abi::kPqcoreEntropyClassTestMock, 256U)
+                       pqfw::abi::kPqcoreEntropyClassOsCsprng, 256U)
                  .is_ok());
   pqfw::crypto::CryptoService service(key_service);
 
@@ -527,6 +529,18 @@ void test_pqcore_key_service() {
             }).is_ok());
         PQFW_CHECK(slh_status[0] == 0U);
       }
+      // Release the SLH-DSA key: the sections below assert on the number of
+      // live vault slots and the KEM sequence needs the room.
+      std::array<u8, 1> slh_released{};
+      std::array<u8, 4U> slh_handle_bytes{};
+      pqfw::write_le32(slh_handle_bytes.data(), slh_handle);
+      PQFW_CHECK(service
+                     .execute(pqfw::crypto::ServiceId::kKeyRelease,
+                              ConstByteSpan(slh_handle_bytes.data(),
+                                            slh_handle_bytes.size()),
+                              pqfw::ByteSpan(slh_released.data(),
+                                             slh_released.size()))
+                     .is_ok());
     }
   }
   print_stack_records();

@@ -124,10 +124,14 @@ PqcoreError pqcore_module_state(PqcoreModule handle, u8* out);
 PqcoreError pqcore_module_integrity_check(PqcoreModule handle, const u8* image,
                                           u32 image_len,
                                           const u8* expected_digest);
+PqcoreError pqcore_module_integrity_check_embedded(PqcoreModule handle);
 PqcoreError pqcore_module_self_test(PqcoreModule handle);
 PqcoreError pqcore_module_instantiate_drbg(PqcoreModule handle,
                                            const u8* seed_material,
                                            u32 seed_len);
+PqcoreError pqcore_module_reseed(PqcoreModule handle, const u8* seed_material,
+                                 u32 seed_len,
+                                 PqcoreServiceOutput* service_out);
 PqcoreError pqcore_module_declare_entropy_source(PqcoreModule handle,
                                                   u8 source_class,
                                                   u16 assessed_min_entropy_bits);
@@ -253,8 +257,10 @@ struct PqcoreEngineApi {
   decltype(&pqcore_module_destroy) module_destroy;
   decltype(&pqcore_module_state) module_state;
   decltype(&pqcore_module_integrity_check) module_integrity_check;
+  decltype(&pqcore_module_integrity_check_embedded) module_integrity_check_embedded;
   decltype(&pqcore_module_self_test) module_self_test;
   decltype(&pqcore_module_instantiate_drbg) module_instantiate_drbg;
+  decltype(&pqcore_module_reseed) module_reseed;
   decltype(&pqcore_module_declare_entropy_source) module_declare_entropy_source;
   decltype(&pqcore_module_finalize) module_finalize;
   decltype(&pqcore_module_sha256) module_sha256;
