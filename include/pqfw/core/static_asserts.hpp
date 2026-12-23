@@ -31,8 +31,10 @@ static_assert(sizeof(pqfw::u64) == 8U, "u64 must be eight bytes");
 static_assert(sizeof(pqfw::usize) == sizeof(void*), "usize must match pointer width");
 static_assert(sizeof(void*) <= 8U, "unsupported pointer width");
 static_assert(__cplusplus >= 201703L, "pqfirmware requires C++17 or later");
-static_assert(pqfw::kStackBudgetBytes == 64U * 1024U,
-              "the normative stack budget is 64 KiB");
+static_assert(pqfw::kStackBudgetFloorBytes == 64U * 1024U,
+              "the normative stack floor is 64 KiB");
+static_assert(pqfw::kStackBudgetBytes >= pqfw::kStackBudgetFloorBytes,
+              "a platform stack budget may never be below the floor");
 static_assert(pqfw::kMaxPayloadBytes < 0x10000U,
               "frame payload length must fit the 16-bit wire field");
 

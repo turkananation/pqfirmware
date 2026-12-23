@@ -1,7 +1,7 @@
 // Freestanding RV64GC entry point for qemu-system-riscv64 `virt`.
 //
 // The image is linked with -nostdlib, so this is the only startup code: it
-// installs the 64 KiB stack from the linker script, copies .data from its
+// installs the platform stack from the linker script, copies .data from its
 // load address, zeroes .bss, calls the boot main and reports the result
 // through the SiFive test finisher at 0x0010_0000. qemu turns a finisher
 // write into the process exit status: 0x5555 exits 0, (code << 16) | 0x3333

@@ -12,11 +12,29 @@ CXX ?= g++
 CXXFLAGS ?= -O2 -g
 
 CPPFLAGS += -Iinclude
-TEST_CPPFLAGS := -Ibsp -Itests/unit -DPQFW_FAULT_INJECTION
+TEST_CPPFLAGS := -Ibsp -Itests/unit -DPQFW_FAULT_INJECTION $(STACK_PLATFORM_HOST)
 LANGUAGE := -std=c++17 -fno-exceptions -fno-rtti
 WARNINGS := -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
 	-Wold-style-cast -Wshadow -Wnon-virtual-dtor -Wswitch-enum
 COMMON_FLAGS := $(LANGUAGE) $(WARNINGS) $(CXXFLAGS)
+
+# Declared stack budgets (ADR 0008). config/stack_budgets.txt is the single
+# source of truth: each build configuration selects one row for the C++
+# constant, the Rust shim reads the same table in its build.rs, and the linker
+# scripts are checked against it by scripts/gen_stack_budget.py --check.
+STACK_PLATFORM_HOST := -DPQFW_STACK_PLATFORM=0
+STACK_PLATFORM_RV32 := -DPQFW_STACK_PLATFORM=1
+STACK_PLATFORM_RV64 := -DPQFW_STACK_PLATFORM=2
+STACK_PLATFORM_ARM := -DPQFW_STACK_PLATFORM=3
+STACK_BUDGET_HOST := $(shell python3 scripts/gen_stack_budget.py --platform host_sim)
+STACK_BUDGET_RV32 := $(shell python3 scripts/gen_stack_budget.py --platform qemu_riscv32)
+STACK_BUDGET_RV64 := $(shell python3 scripts/gen_stack_budget.py --platform qemu_riscv64)
+STACK_BUDGET_ARM := $(shell python3 scripts/gen_stack_budget.py --platform qemu_arm_mps2)
+RISCV_OBJDUMP ?= riscv64-unknown-elf-objdump
+RISCV_NM ?= riscv64-unknown-elf-nm
+ARM_OBJDUMP ?= arm-none-eabi-objdump
+ARM_NM ?= arm-none-eabi-nm
+CXXFILT ?= c++filt
 
 BUILD := build-pqfw
 LIB_SOURCES := $(shell find src/core src/crypto src/fips src/protocol src/boot src/fault -name '*.cpp' 2>/dev/null) \
@@ -81,7 +99,7 @@ FW_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 FW_OBJECTS := $(patsubst %.cpp,$(BUILD)/fw/%.o,$(FW_SOURCES))
 FW_FLAGS := $(COMMON_FLAGS) -ffreestanding -fno-stack-protector -fno-pie \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections \
-	-fdata-sections -DPQFW_FREESTANDING_IMAGE
+	-fdata-sections -DPQFW_FREESTANDING_IMAGE $(STACK_PLATFORM_HOST)
 
 # RV32IMAC bare-metal target for qemu-system-riscv32 `virt`. The image is
 # -nostdlib, uses the RISC-V ELF cross compiler, and reuses the freestanding
@@ -122,7 +140,7 @@ RV32_FLAGS := $(COMMON_FLAGS) $(RISCV_ARCH) -ffreestanding -fno-stack-protector 
 	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
 	-DPQFW_HAVE_PQCORE_SHIM -Ibsp -nostdlib \
-	-isystem bsp/qemu_riscv32/freestanding
+	-isystem bsp/qemu_riscv32/freestanding $(STACK_PLATFORM_RV32)
 
 # RV64GC bare-metal target for qemu-system-riscv64 `virt`. It reuses the RV32
 # 16550 UART driver and the freestanding header shims. -mcmodel=medany is
@@ -154,7 +172,7 @@ RV64_FLAGS := $(COMMON_FLAGS) $(RISCV64_ARCH) -ffreestanding -fno-stack-protecto
 	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
 	-DPQFW_HAVE_PQCORE_SHIM -Ibsp -nostdlib \
-	-isystem bsp/qemu_riscv32/freestanding
+	-isystem bsp/qemu_riscv32/freestanding $(STACK_PLATFORM_RV64)
 
 # Cross-compiled host-sim ELF for qemu user-mode emulation. Same sources,
 # flags and linker/host_sim.ld as the native firmware; only the compiler (and
@@ -193,13 +211,15 @@ ARM_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 ARM_OBJECTS := $(patsubst %.cpp,$(ARM_BUILD)/%.o,$(ARM_SOURCES))
 ARM_FLAGS := $(COMMON_FLAGS) $(ARM_ARCH) -ffreestanding -fno-stack-protector \
 	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
-	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
+	$(STACK_PLATFORM_ARM) -fstack-usage
 
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
 SU_DIR := $(BUILD)/su
 
 .PHONY: all test test-pqcore measure-pqcore test-verilator-cosim test-accel test-sanitize firmware run-firmware stack check \
 	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
+	stack-table stack-host stack-riscv32 stack-riscv64 stack-arm \
 	pqcore-engine pqcore-verilator-model pqcore-accel-bridge firmware-riscv32 run-firmware-riscv32 \
 	firmware-riscv32-measure run-firmware-riscv32-measure \
 	run-firmware-riscv32-transport \
@@ -309,8 +329,9 @@ $(RV32_BUILD)/%.o: %.cpp $(HEADERS)
 	mkdir -p $(dir $@)
 	$(RISCV_CXX) $(CPPFLAGS) $(RV32_FLAGS) -c $< -o $@
 
-$(RV32_PQCORE_LIB): $(shell find $(RV32_PQCORE_DIR)/src -name '*.rs') $(RV32_PQCORE_DIR)/Cargo.toml
-	cd $(RV32_PQCORE_DIR) && CARGO_TARGET_DIR=$(RV32_PQCORE_CARGO_DIR) \
+$(RV32_PQCORE_LIB): $(shell find $(RV32_PQCORE_DIR)/src -name '*.rs') $(RV32_PQCORE_DIR)/Cargo.toml $(RV32_PQCORE_DIR)/build.rs config/stack_budgets.txt
+	cd $(RV32_PQCORE_DIR) && PQFW_STACK_PLATFORM=qemu_riscv32 \
+		CARGO_TARGET_DIR=$(RV32_PQCORE_CARGO_DIR) \
 		cargo build --release --target riscv32imac-unknown-none-elf --locked
 
 $(RV32_ELF): $(RV32_OBJECTS) $(RV32_PQCORE_LIB) linker/qemu_riscv32.ld
@@ -325,7 +346,7 @@ $(RV32_ELF): $(RV32_OBJECTS) $(RV32_PQCORE_LIB) linker/qemu_riscv32.ld
 RV32_MEASURE_BUILD := $(BUILD)/rv32-measure
 RV32_MEASURE_ELF := $(RV32_MEASURE_BUILD)/pqfw_firmware_rv32_measure.elf
 RV32_MEASURE_LD := linker/qemu_riscv32_measure.ld
-RV32_MEASURE_FLAGS := $(RV32_FLAGS) -DPQFW_STACK_MEASURE
+RV32_MEASURE_FLAGS := $(RV32_FLAGS) -DPQFW_STACK_MEASURE -fstack-usage
 RV32_MEASURE_OBJECTS := $(patsubst %.cpp,$(RV32_MEASURE_BUILD)/%.o,$(RV32_SOURCES))
 
 firmware-riscv32-measure: $(RV32_MEASURE_ELF)
@@ -355,8 +376,9 @@ $(RV64_BUILD)/%.o: %.cpp $(HEADERS)
 	mkdir -p $(dir $@)
 	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_FLAGS) -c $< -o $@
 
-$(RV64_PQCORE_LIB): $(shell find $(RV32_PQCORE_DIR)/src -name '*.rs') $(RV32_PQCORE_DIR)/Cargo.toml
-	cd $(RV32_PQCORE_DIR) && CARGO_TARGET_DIR=$(RV64_PQCORE_CARGO_DIR) \
+$(RV64_PQCORE_LIB): $(shell find $(RV32_PQCORE_DIR)/src -name '*.rs') $(RV32_PQCORE_DIR)/Cargo.toml $(RV32_PQCORE_DIR)/build.rs config/stack_budgets.txt
+	cd $(RV32_PQCORE_DIR) && PQFW_STACK_PLATFORM=qemu_riscv64 \
+		CARGO_TARGET_DIR=$(RV64_PQCORE_CARGO_DIR) \
 		RUSTFLAGS="$(RV64_PQCORE_RUSTFLAGS)" cargo build --release \
 		--target riscv64gc-unknown-linux-gnu --locked
 
@@ -372,7 +394,7 @@ $(RV64_ELF): $(RV64_OBJECTS) $(RV64_PQCORE_LIB) linker/qemu_riscv64.ld
 RV64_MEASURE_BUILD := $(BUILD)/rv64-measure
 RV64_MEASURE_ELF := $(RV64_MEASURE_BUILD)/pqfw_firmware_rv64_measure.elf
 RV64_MEASURE_LD := linker/qemu_riscv64_measure.ld
-RV64_MEASURE_FLAGS := $(RV64_FLAGS) -DPQFW_STACK_MEASURE
+RV64_MEASURE_FLAGS := $(RV64_FLAGS) -DPQFW_STACK_MEASURE -fstack-usage
 RV64_MEASURE_OBJECTS := $(patsubst %.cpp,$(RV64_MEASURE_BUILD)/%.o,$(RV64_SOURCES))
 
 firmware-riscv64-measure: $(RV64_MEASURE_ELF)
@@ -435,9 +457,36 @@ $(ARM_ELF): $(ARM_OBJECTS) linker/qemu_arm_mps2.ld
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(ARM_BUILD)/pqfw_firmware_cortexm3.map $(ARM_OBJECTS) -o $@
 
-stack: $(SU_OBJECTS)
-	python3 scripts/check_stack_budget.py --su-dir $(SU_DIR) --budget 65536 \
-		--linker-script linker/host_sim.ld --elf $(FW_ELF)
+# Static stack gate, run once per platform configuration against that
+# platform's declared budget (config/stack_budgets.txt, ADR 0008).
+stack: stack-table stack-host stack-riscv32 stack-riscv64 stack-arm
+
+stack-table:
+	python3 scripts/gen_stack_budget.py --check
+
+stack-host: $(SU_OBJECTS) $(FW_ELF)
+	python3 scripts/check_stack_budget.py --platform host_sim \
+		--su-dir $(SU_DIR) --elf $(FW_ELF) \
+		--linker-script linker/host_sim.ld
+
+# The measurement images are the only RV32/RV64 images that exercise every
+# shim operation, so they are also the call-graph root set for the static gate.
+stack-riscv32: $(RV32_MEASURE_ELF)
+	python3 scripts/check_stack_budget.py --platform qemu_riscv32 \
+		--su-dir $(RV32_MEASURE_BUILD) --elf $(RV32_MEASURE_ELF) \
+		--rust-lib $(RV32_PQCORE_LIB) --objdump $(RISCV_OBJDUMP) \
+		--nm $(RISCV_NM) --linker-script linker/qemu_riscv32.ld
+
+stack-riscv64: $(RV64_MEASURE_ELF)
+	python3 scripts/check_stack_budget.py --platform qemu_riscv64 \
+		--su-dir $(RV64_MEASURE_BUILD) --elf $(RV64_MEASURE_ELF) \
+		--rust-lib $(RV64_PQCORE_LIB) --objdump $(RISCV_OBJDUMP) \
+		--nm $(RISCV_NM) --linker-script linker/qemu_riscv64.ld
+
+stack-arm: $(ARM_ELF)
+	python3 scripts/check_stack_budget.py --platform qemu_arm_mps2 \
+		--su-dir $(ARM_BUILD) --elf $(ARM_ELF) --objdump $(ARM_OBJDUMP) \
+		--nm $(ARM_NM) --linker-script linker/qemu_arm_mps2.ld
 
 $(BUILD)/su/%.o: %.cpp $(HEADERS)
 	mkdir -p $(dir $@)

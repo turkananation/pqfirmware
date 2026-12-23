@@ -189,7 +189,7 @@ pqfw::Result<pqfw::u32> bridge_sign(void* context, pqfw::ConstByteSpan message,
 }  // namespace
 
 // The transport signer is LMS: it is the only in-tree platform signer (RV32),
-// and LMS is what fits the 64 KiB stack. A platform that signs differently
+// and LMS is what fits the 64 KiB floor. A platform that signs differently
 // would extend this entry point rather than overload the algorithm here.
 extern "C" int pqfw_app_transport_init(
     const pqfw::abi::PqcoreEngineApi* engine, pqfw::abi::PqcoreModule module,

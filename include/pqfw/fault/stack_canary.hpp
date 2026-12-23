@@ -5,7 +5,7 @@
 //
 // The canary word sits between the stack top and the canary guard page. It is
 // checked on scope exit; a mismatch traps (fail closed). The painting helpers
-// let host tests measure real usage against the 64 KiB budget.
+// let host tests measure real usage against the declared platform budget.
 
 #include "pqfw/core/types.hpp"
 

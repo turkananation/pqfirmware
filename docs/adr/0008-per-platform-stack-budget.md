@@ -66,13 +66,20 @@ operation *and the platform*, not of the codebase.
 
 ## Platform table (docs/MEMORY_MAP.md is authoritative)
 
+The declared values are the rows of `config/stack_budgets.txt`; every linker
+script reserves exactly its row and the Rust shim guard reads the same table.
+
 | Platform | Declared budget | Measured worst case | Evidence |
 | --- | ---: | ---: | --- |
-| `qemu_riscv32` | 65,536 B | whole boot 46,612 B (normal) / 48,244 B (measurement); ML-DSA-65 verify 45,284 B; ML-DSA-87 verify 47,236 B | `run-firmware-riscv32` |
-| `qemu_riscv64` | 65,536 B | whole boot 46,776 B | `run-firmware-riscv64` |
-| `qemu_arm_mps2` | 65,536 B | boot verified; exact figures in `docs/PLATFORMS.md` | ARM boot run |
-| `host_sim` (x86-64) | 65,536 B today; may be raised to the measured worst op plus margin | ML-DSA-87 keygen 228,040 B (over today) | `docs/ALGORITHM_DEMONSTRATION.md` |
-| RV32/RV64 shim closure (FN-DSA, HQC, ML-KEM, ML-DSA, SLH-DSA) | 65,536 B (over-budget operations refused) | per-operation figures in `docs/ALGORITHM_DEMONSTRATION.md` §10.4 | `run-firmware-riscv32-measure`, `run-firmware-riscv64-measure` |
+| `qemu_riscv32` | 327,680 B (320 KiB) | per-operation matrix 302,196 B (FN-DSA-1024 keygen); static worst path 299,008 B; whole boot 48,244 B (`0xBC74`) | `run-firmware-riscv32`, `run-firmware-riscv32-measure`, `make -f Makefile.pqfw stack-riscv32` |
+| `qemu_riscv64` | 327,680 B (320 KiB) | per-operation matrix 302,256 B (FN-DSA-1024 keygen); static worst path 299,248 B; whole boot 46,776 B (`0xB6B8`) | `run-firmware-riscv64`, `run-firmware-riscv64-measure`, `make -f Makefile.pqfw stack-riscv64` |
+| `qemu_arm_mps2` | 65,536 B (64 KiB floor) | boot verified; exact figures in `docs/PLATFORMS.md` | `run-firmware-arm-cortexm3`, `make -f Makefile.pqfw stack-arm` |
+| `host_sim` (x86-64) | 131,072 B (128 KiB) | host measurement harness (2 MiB mmap stack): ML-DSA-87 keygen 228,040 B; the 192 KiB RAM region leaves 64 KiB free at 128 KiB, so larger operations stay host-measurable but are not admitted by the host_sim image | `measure-pqcore`, `docs/ALGORITHM_DEMONSTRATION.md`, `docs/plans/STACK_BUDGET.md` §8.3 |
+| Product RV32/RV64 (part TBD) | 65,536 B floor | no datasheet, so no raise is allowed (decision 3); 131,072 B recommended once a >= 256 KiB SRAM part is selected | `docs/plans/STACK_BUDGET.md` §8.3 |
+
+The qemu rows are bring-up declarations, not product budgets: they exist so
+the whole operation matrix can execute in CI instead of being refused by the
+guard. The floor stays asserted in every linker script.
 
 ## Consequences
 
@@ -100,8 +107,8 @@ operation *and the platform*, not of the codebase.
 
 ## Open items
 
-- The declared value for `host_sim` is still pending. The per-op RV32/RV64
-  numbers for FN-DSA, HQC, ML-KEM, ML-DSA and SLH-DSA are now recorded in
-  `docs/ALGORITHM_DEMONSTRATION.md` §10.4.
+- All platform rows are declared (see the table above and
+  `docs/MEMORY_MAP.md`); no row is pending. The qemu declarations are
+  re-measured when the operation matrix changes.
 - The secure-element part's bus/address decision does not change this ADR,
   but the SE does not count toward the stack budget.

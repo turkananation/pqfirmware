@@ -7,7 +7,7 @@
 // pqfw Error value that failed.
 //
 // The RV32 secure boot supports LMS, HSS and ML-DSA-65: all fit the
-// normative 64 KiB stack. ML-DSA-65 verify was re-bound after PQCore reduced
+// declared 320 KiB stack (ADR 0008). ML-DSA-65 verify was re-bound after PQCore reduced
 // its RV32 stack high-water from 116,484 to 46,228 bytes; LMS/HSS stay as the
 // hash-based alternatives and the image header selects the algorithm.
 //
@@ -159,7 +159,7 @@ int verify_hss_image(const pqfw::abi::PqcoreEngineApi& api) {
 }
 
 // ML-DSA-65 verify is now stack-feasible on RV32: PQCore reduced its
-// high-water from 116,484 to 46,228 bytes, inside the 64 KiB budget.
+// high-water from 116,484 to 46,228 bytes, inside the 64 KiB floor.
 int verify_mldsa_image(const pqfw::abi::PqcoreEngineApi& api) {
   return verify_image(api, pqfw::bsp::kRv32SignedImage.data(),
                       static_cast<pqfw::u32>(pqfw::bsp::kRv32SignedImage.size()),
@@ -331,7 +331,7 @@ extern "C" int pqfw_boot_main() {
 #endif
 
   // RV32 secure boot: SHA3-256 payload hash + LMS signature. LMS verification
-  // is hash-based and stays far below the normative 64 KiB stack. ML-DSA-65
+  // is hash-based and stays far below the declared stack. ML-DSA-65
   // is verified further below now that PQCore's stack reduction makes it fit.
   uart.write("secure boot: SHA3-256 + LMS (RV32 stack budget)\n");
 #if defined(PQFW_STACK_MEASURE)
@@ -497,7 +497,9 @@ extern "C" int pqfw_boot_main() {
 #else
   uart.write_hex(stack_used_bytes(painted_from));
 #endif
-  uart.write(" of 65536 bytes\n");
+  uart.write(" of ");
+  uart.write_hex(static_cast<pqfw::u32>(pqfw::bsp::LinkerSymbols::stack_bytes()));
+  uart.write(" bytes\n");
 #if defined(PQFW_STACK_MEASURE)
   // Per-operation matrix. It runs after the whole-boot figure was printed:
   // its instrumentation paints the stack for each operation and is not part

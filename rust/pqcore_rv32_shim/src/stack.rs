@@ -1,9 +1,12 @@
 //! Stack-budget guard for every shim entry point.
 //!
-//! The firmware stack budget is a locked owner decision: 64 KiB, asserted by
-//! the linker scripts. A shim entry point must refuse, with a typed error,
-//! before running an operation whose known stack need could exceed either the
-//! budget or the stack actually left below the caller.
+//! The stack budget is a per-platform property with a 64 KiB floor
+//! (ADR 0008): the value below comes from the single table in
+//! `config/stack_budgets.txt` through `build.rs`, so the guard uses exactly
+//! the budget the linker script reserves for this image. A shim entry point
+//! must refuse, with a typed error, before running an operation whose known
+//! stack need could exceed either the budget or the stack actually left below
+//! the caller.
 //!
 //! The per-operation needs are the measured high-water marks from the
 //! `PQFW_STACK_MEASURE` images plus a fixed safety margin; see
@@ -12,9 +15,26 @@
 
 use crate::abi::{PqcoreError, DETAIL_STACK_BUDGET, PQCORE_UNSUPPORTED};
 
-/// Locked normative stack budget (matches `_stack_size` in the linker
-/// scripts). Never raised here.
-pub const STACK_BUDGET_BYTES: usize = 65_536;
+/// Declared stack budget for this build configuration (matches `_stack_budget`
+/// or `_stack_size` in the platform linker script). Never below the floor.
+pub const STACK_BUDGET_BYTES: usize = parse_decimal(env!("PQFW_STACK_BUDGET_BYTES"));
+
+/// Normative floor (ADR 0008): no platform may declare less than 64 KiB.
+pub const STACK_BUDGET_FLOOR_BYTES: usize = 65_536;
+
+const _: () = assert!(STACK_BUDGET_BYTES >= STACK_BUDGET_FLOOR_BYTES);
+
+/// Decimal parser for the build-script value (const context: no std).
+const fn parse_decimal(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut value = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        value = value * 10 + (bytes[index] - b'0') as usize;
+        index += 1;
+    }
+    value
+}
 
 /// Headroom kept for the wrapper frame, the trap path and the reporting code
 /// that runs between the guard and the operation.
@@ -36,7 +56,7 @@ pub mod need {
 // runs on that target, plus a 512 B wrapper allowance, rounded up to
 // 64 B; randomized operations also include the measured HMAC_DRBG draw.
 // The guard adds its 1 KiB margin on top and refuses anything above the
-// locked 64 KiB budget. See docs/ALGORITHM_DEMONSTRATION.md section 10.
+// declared platform budget. See docs/ALGORITHM_DEMONSTRATION.md section 10.
 // SHA-256 hash (64 B): RV32 616 B, RV64 752 B
 #[cfg(target_arch = "riscv64")]
 pub const SHA256: usize = 1280;
@@ -52,16 +72,16 @@ pub const SHA3_256: usize = 2048;
 pub const RANDOM_BYTES: usize = 2176;
 #[cfg(not(target_arch = "riscv64"))]
 pub const RANDOM_BYTES: usize = 1920;
-// ML-DSA-44 keygen: RV32 116948 B, RV64 117144 B
+// ML-DSA-44 keygen: RV32 120836 B, RV64 121160 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA44_KEYGEN: usize = 65537;
+pub const MLDSA44_KEYGEN: usize = 121728;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA44_KEYGEN: usize = 65537;
-// ML-DSA-44 sign: RV32 188180 B, RV64 188536 B
+pub const MLDSA44_KEYGEN: usize = 121408;
+// ML-DSA-44 sign: RV32 190660 B, RV64 191048 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA44_SIGN: usize = 65537;
+pub const MLDSA44_SIGN: usize = 191616;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA44_SIGN: usize = 65537;
+pub const MLDSA44_SIGN: usize = 191232;
 // ML-DSA-44 verify: RV32 43748 B, RV64 43976 B
 #[cfg(target_arch = "riscv64")]
 pub const MLDSA44_VERIFY: usize = 44544;
@@ -72,16 +92,16 @@ pub const MLDSA44_VERIFY: usize = 44288;
 pub const MLDSA44_VERIFY_TAMPERED: usize = 37504;
 #[cfg(not(target_arch = "riscv64"))]
 pub const MLDSA44_VERIFY_TAMPERED: usize = 37440;
-// ML-DSA-65 keygen: RV32 121188 B, RV64 121368 B
+// ML-DSA-65 keygen: RV32 127188 B, RV64 127496 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA65_KEYGEN: usize = 65537;
+pub const MLDSA65_KEYGEN: usize = 128064;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA65_KEYGEN: usize = 65537;
-// ML-DSA-65 sign: RV32 190564 B, RV64 190936 B
+pub const MLDSA65_KEYGEN: usize = 127744;
+// ML-DSA-65 sign: RV32 193924 B, RV64 194360 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA65_SIGN: usize = 65537;
+pub const MLDSA65_SIGN: usize = 194880;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA65_SIGN: usize = 65537;
+pub const MLDSA65_SIGN: usize = 194496;
 // ML-DSA-65 verify: RV32 45284 B, RV64 45560 B
 #[cfg(target_arch = "riscv64")]
 pub const MLDSA65_VERIFY: usize = 46080;
@@ -92,16 +112,16 @@ pub const MLDSA65_VERIFY: usize = 45824;
 pub const MLDSA65_VERIFY_TAMPERED: usize = 39104;
 #[cfg(not(target_arch = "riscv64"))]
 pub const MLDSA65_VERIFY_TAMPERED: usize = 38976;
-// ML-DSA-87 keygen: RV32 124212 B, RV64 124440 B
+// ML-DSA-87 keygen: RV32 131716 B, RV64 132056 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA87_KEYGEN: usize = 65537;
+pub const MLDSA87_KEYGEN: usize = 132608;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA87_KEYGEN: usize = 65537;
-// ML-DSA-87 sign: RV32 192804 B, RV64 193240 B
+pub const MLDSA87_KEYGEN: usize = 132288;
+// ML-DSA-87 sign: RV32 197492 B, RV64 197976 B
 #[cfg(target_arch = "riscv64")]
-pub const MLDSA87_SIGN: usize = 65537;
+pub const MLDSA87_SIGN: usize = 198528;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLDSA87_SIGN: usize = 65537;
+pub const MLDSA87_SIGN: usize = 198016;
 // ML-DSA-87 verify: RV32 47236 B, RV64 47512 B
 #[cfg(target_arch = "riscv64")]
 pub const MLDSA87_VERIFY: usize = 48064;
@@ -114,14 +134,14 @@ pub const MLDSA87_VERIFY_TAMPERED: usize = 41024;
 pub const MLDSA87_VERIFY_TAMPERED: usize = 40896;
 // SLH-DSA-128f keygen: RV32 7464 B, RV64 8080 B
 #[cfg(target_arch = "riscv64")]
-pub const SLHDSA128F_KEYGEN: usize = 10240;
+pub const SLHDSA128F_KEYGEN: usize = 8640;
 #[cfg(not(target_arch = "riscv64"))]
-pub const SLHDSA128F_KEYGEN: usize = 9408;
-// SLH-DSA-128f sign: RV32 77880 B, RV64 78608 B
+pub const SLHDSA128F_KEYGEN: usize = 8000;
+// SLH-DSA-128f sign: RV32 95016 B, RV64 95824 B
 #[cfg(target_arch = "riscv64")]
-pub const SLHDSA128F_SIGN: usize = 65537;
+pub const SLHDSA128F_SIGN: usize = 96384;
 #[cfg(not(target_arch = "riscv64"))]
-pub const SLHDSA128F_SIGN: usize = 65537;
+pub const SLHDSA128F_SIGN: usize = 95552;
 // SLH-DSA-128f verify: RV32 21784 B, RV64 22272 B
 #[cfg(target_arch = "riscv64")]
 pub const SLHDSA128F_VERIFY: usize = 22784;
@@ -132,16 +152,16 @@ pub const SLHDSA128F_VERIFY: usize = 22336;
 pub const SLHDSA128F_VERIFY_TAMPERED: usize = 22784;
 #[cfg(not(target_arch = "riscv64"))]
 pub const SLHDSA128F_VERIFY_TAMPERED: usize = 22336;
-// FN-DSA-512 keygen: RV32 291972 B, RV64 292512 B
+// FN-DSA-512 keygen: RV32 294244 B, RV64 294816 B
 #[cfg(target_arch = "riscv64")]
-pub const FNDSA512_KEYGEN: usize = 65537;
+pub const FNDSA512_KEYGEN: usize = 295360;
 #[cfg(not(target_arch = "riscv64"))]
-pub const FNDSA512_KEYGEN: usize = 65537;
-// FN-DSA-512 sign: RV32 178988 B, RV64 179496 B
+pub const FNDSA512_KEYGEN: usize = 294784;
+// FN-DSA-512 sign: RV32 179708 B, RV64 180248 B
 #[cfg(target_arch = "riscv64")]
-pub const FNDSA512_SIGN: usize = 65537;
+pub const FNDSA512_SIGN: usize = 180800;
 #[cfg(not(target_arch = "riscv64"))]
-pub const FNDSA512_SIGN: usize = 65537;
+pub const FNDSA512_SIGN: usize = 180224;
 // FN-DSA-512 verify: RV32 9588 B, RV64 9880 B
 #[cfg(target_arch = "riscv64")]
 pub const FNDSA512_VERIFY: usize = 10432;
@@ -152,16 +172,16 @@ pub const FNDSA512_VERIFY: usize = 10112;
 pub const FNDSA512_VERIFY_TAMPERED: usize = 8064;
 #[cfg(not(target_arch = "riscv64"))]
 pub const FNDSA512_VERIFY_TAMPERED: usize = 7936;
-// FN-DSA-1024 keygen: RV32 296068 B, RV64 296608 B
+// FN-DSA-1024 keygen: RV32 302196 B, RV64 302768 B
 #[cfg(target_arch = "riscv64")]
-pub const FNDSA1024_KEYGEN: usize = 65537;
+pub const FNDSA1024_KEYGEN: usize = 303296;
 #[cfg(not(target_arch = "riscv64"))]
-pub const FNDSA1024_KEYGEN: usize = 65537;
-// FN-DSA-1024 sign: RV32 286540 B, RV64 287080 B
+pub const FNDSA1024_KEYGEN: usize = 302720;
+// FN-DSA-1024 sign: RV32 287868 B, RV64 288456 B
 #[cfg(target_arch = "riscv64")]
-pub const FNDSA1024_SIGN: usize = 65537;
+pub const FNDSA1024_SIGN: usize = 289024;
 #[cfg(not(target_arch = "riscv64"))]
-pub const FNDSA1024_SIGN: usize = 65537;
+pub const FNDSA1024_SIGN: usize = 288384;
 // FN-DSA-1024 verify: RV32 16228 B, RV64 16520 B
 #[cfg(target_arch = "riscv64")]
 pub const FNDSA1024_VERIFY: usize = 17088;
@@ -174,14 +194,14 @@ pub const FNDSA1024_VERIFY_TAMPERED: usize = 14656;
 pub const FNDSA1024_VERIFY_TAMPERED: usize = 14528;
 // ML-KEM-512 keygen: RV32 13460 B, RV64 13976 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM512_KEYGEN: usize = 16128;
+pub const MLKEM512_KEYGEN: usize = 14528;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM512_KEYGEN: usize = 15424;
+pub const MLKEM512_KEYGEN: usize = 14016;
 // ML-KEM-512 encaps: RV32 10276 B, RV64 10600 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM512_ENCAPS: usize = 12800;
+pub const MLKEM512_ENCAPS: usize = 11136;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM512_ENCAPS: usize = 12224;
+pub const MLKEM512_ENCAPS: usize = 10816;
 // ML-KEM-512 decaps: RV32 15732 B, RV64 16008 B
 #[cfg(target_arch = "riscv64")]
 pub const MLKEM512_DECAPS: usize = 16576;
@@ -194,14 +214,14 @@ pub const MLKEM512_DECAPS_TAMPERED: usize = 16576;
 pub const MLKEM512_DECAPS_TAMPERED: usize = 16256;
 // ML-KEM-768 keygen: RV32 16532 B, RV64 17048 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM768_KEYGEN: usize = 19200;
+pub const MLKEM768_KEYGEN: usize = 17600;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM768_KEYGEN: usize = 18496;
+pub const MLKEM768_KEYGEN: usize = 17088;
 // ML-KEM-768 encaps: RV32 11300 B, RV64 11640 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM768_ENCAPS: usize = 13824;
+pub const MLKEM768_ENCAPS: usize = 12160;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM768_ENCAPS: usize = 13248;
+pub const MLKEM768_ENCAPS: usize = 11840;
 // ML-KEM-768 decaps: RV32 16820 B, RV64 17096 B
 #[cfg(target_arch = "riscv64")]
 pub const MLKEM768_DECAPS: usize = 17664;
@@ -214,14 +234,14 @@ pub const MLKEM768_DECAPS_TAMPERED: usize = 17664;
 pub const MLKEM768_DECAPS_TAMPERED: usize = 17344;
 // ML-KEM-1024 keygen: RV32 19604 B, RV64 20120 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM1024_KEYGEN: usize = 22272;
+pub const MLKEM1024_KEYGEN: usize = 20672;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM1024_KEYGEN: usize = 21568;
+pub const MLKEM1024_KEYGEN: usize = 20160;
 // ML-KEM-1024 encaps: RV32 12644 B, RV64 12984 B
 #[cfg(target_arch = "riscv64")]
-pub const MLKEM1024_ENCAPS: usize = 15168;
+pub const MLKEM1024_ENCAPS: usize = 13504;
 #[cfg(not(target_arch = "riscv64"))]
-pub const MLKEM1024_ENCAPS: usize = 14592;
+pub const MLKEM1024_ENCAPS: usize = 13184;
 // ML-KEM-1024 decaps: RV32 18068 B, RV64 18344 B
 #[cfg(target_arch = "riscv64")]
 pub const MLKEM1024_DECAPS: usize = 18880;
@@ -234,64 +254,64 @@ pub const MLKEM1024_DECAPS_TAMPERED: usize = 18880;
 pub const MLKEM1024_DECAPS_TAMPERED: usize = 18624;
 // HQC-128 keygen: RV32 101772 B, RV64 102424 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC128_KEYGEN: usize = 65537;
+pub const HQC128_KEYGEN: usize = 102976;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC128_KEYGEN: usize = 65537;
+pub const HQC128_KEYGEN: usize = 102336;
 // HQC-128 encaps: RV32 122060 B, RV64 122728 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC128_ENCAPS: usize = 65537;
+pub const HQC128_ENCAPS: usize = 123264;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC128_ENCAPS: usize = 65537;
+pub const HQC128_ENCAPS: usize = 122624;
 // HQC-128 decaps: RV32 159468 B, RV64 160120 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC128_DECAPS: usize = 65537;
+pub const HQC128_DECAPS: usize = 160640;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC128_DECAPS: usize = 65537;
+pub const HQC128_DECAPS: usize = 160000;
 // HQC-128 decaps (tampered): RV32 159468 B, RV64 160120 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC128_DECAPS_TAMPERED: usize = 65537;
+pub const HQC128_DECAPS_TAMPERED: usize = 160640;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC128_DECAPS_TAMPERED: usize = 65537;
+pub const HQC128_DECAPS_TAMPERED: usize = 160000;
 // HQC-192 keygen: RV32 106380 B, RV64 107080 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC192_KEYGEN: usize = 65537;
+pub const HQC192_KEYGEN: usize = 107648;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC192_KEYGEN: usize = 65537;
+pub const HQC192_KEYGEN: usize = 106944;
 // HQC-192 encaps: RV32 133500 B, RV64 134280 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC192_ENCAPS: usize = 65537;
+pub const HQC192_ENCAPS: usize = 134848;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC192_ENCAPS: usize = 65537;
+pub const HQC192_ENCAPS: usize = 134016;
 // HQC-192 decaps: RV32 164076 B, RV64 164776 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC192_DECAPS: usize = 65537;
+pub const HQC192_DECAPS: usize = 165312;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC192_DECAPS: usize = 65537;
+pub const HQC192_DECAPS: usize = 164608;
 // HQC-192 decaps (tampered): RV32 164076 B, RV64 164776 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC192_DECAPS_TAMPERED: usize = 65537;
+pub const HQC192_DECAPS_TAMPERED: usize = 165312;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC192_DECAPS_TAMPERED: usize = 65537;
+pub const HQC192_DECAPS_TAMPERED: usize = 164608;
 // HQC-256 keygen: RV32 111836 B, RV64 112536 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC256_KEYGEN: usize = 65537;
+pub const HQC256_KEYGEN: usize = 113088;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC256_KEYGEN: usize = 65537;
+pub const HQC256_KEYGEN: usize = 112384;
 // HQC-256 encaps: RV32 147116 B, RV64 147960 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC256_ENCAPS: usize = 65537;
+pub const HQC256_ENCAPS: usize = 148480;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC256_ENCAPS: usize = 65537;
+pub const HQC256_ENCAPS: usize = 147648;
 // HQC-256 decaps: RV32 169516 B, RV64 170216 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC256_DECAPS: usize = 65537;
+pub const HQC256_DECAPS: usize = 170752;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC256_DECAPS: usize = 65537;
+pub const HQC256_DECAPS: usize = 170048;
 // HQC-256 decaps (tampered): RV32 169516 B, RV64 170216 B
 #[cfg(target_arch = "riscv64")]
-pub const HQC256_DECAPS_TAMPERED: usize = 65537;
+pub const HQC256_DECAPS_TAMPERED: usize = 170752;
 #[cfg(not(target_arch = "riscv64"))]
-pub const HQC256_DECAPS_TAMPERED: usize = 65537;
+pub const HQC256_DECAPS_TAMPERED: usize = 170048;
 // LMS verify (h=5): RV32 11896 B, RV64 12384 B
 #[cfg(target_arch = "riscv64")]
 pub const LMS_VERIFY: usize = 12928;
@@ -328,7 +348,7 @@ extern "C" {
     static _sstack: u8;
 }
 
-/// Bytes available below the caller, capped by the normative budget.
+/// Bytes available below the caller, capped by the declared platform budget.
 #[cfg(not(test))]
 fn available() -> usize {
     let sp = stack_pointer();
@@ -356,3 +376,12 @@ pub fn guard(need: usize) -> Result<(), PqcoreError> {
     }
     Ok(())
 }
+
+// The largest measured operation (FN-DSA-1024 keygen) must be admitted by any
+// platform that declares the qemu bring-up budget of ADR 0008 (320 KiB), with
+// the guard's margin. This is compile-time evidence that the 320 KiB qemu
+// images admit every measured operation, not just the ones the boot path calls.
+const _: () = assert!(
+    need::FNDSA1024_KEYGEN + STACK_MARGIN_BYTES <= 327_680,
+    "the largest measured operation does not fit the 320 KiB qemu budget"
+);

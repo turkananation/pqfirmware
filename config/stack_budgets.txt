@@ -1,0 +1,14 @@
+# Declared stack budget per platform (bytes). ADR 0008: the 64 KiB floor is
+# normative for every platform; a platform may declare more only with a
+# documented RAM map (docs/MEMORY_MAP.md). This file is the single source of
+# truth: config.hpp, the Rust shim guard, the linker scripts (checked) and
+# scripts/check_stack_budget.py all read it through scripts/gen_stack_budget.py
+# or a direct parse.
+#
+# Columns: <platform name> <numeric id> <budget bytes>
+# The id is the value of PQFW_STACK_PLATFORM in a build configuration.
+host_sim       0  131072
+qemu_riscv32   1  327680
+qemu_riscv64   2  327680
+qemu_arm_mps2  3   65536
+product        4   65536

@@ -12,7 +12,7 @@
 // With -DPQFW_STACK_MEASURE (the `run-firmware-riscv64-measure` target) the
 // free stack is painted 0xA5 before each measured call and scanned afterwards.
 // The measurement image is linked with linker/qemu_riscv64_measure.ld: an
-// instrumentation stack larger than the locked 64 KiB budget so over-budget
+// instrumentation stack (512 KiB) above the declared 320 KiB budget so over-budget
 // operations can be measured once. The normal image is unchanged.
 
 #include <array>
@@ -206,7 +206,9 @@ extern "C" int pqfw_boot_main() {
 #else
   uart.write_hex(stack_used_bytes(painted_from));
 #endif
-  uart.write(" of 65536 bytes\n");
+  uart.write(" of ");
+  uart.write_hex(static_cast<pqfw::u32>(pqfw::bsp::LinkerSymbols::stack_bytes()));
+  uart.write(" bytes\n");
 #if defined(PQFW_STACK_MEASURE)
   // Per-operation matrix after the whole-boot figure was printed (its
   // instrumentation repaints the stack for every operation).

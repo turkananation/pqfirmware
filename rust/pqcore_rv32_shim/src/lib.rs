@@ -17,7 +17,7 @@
 //! non-approved in their service output, and are never claimed approved.
 //!
 //! Every export refuses with a typed error when its known stack need cannot
-//! fit the locked 64 KiB budget. This is a bring-up binding, not a validated
+//! fit the declared platform budget (64 KiB floor). This is a bring-up binding, not a validated
 //! module: the service indicator is always non-approved. The C++ side keeps
 //! the fail-closed engine-table contract.
 

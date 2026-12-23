@@ -24,8 +24,11 @@ versions are below.
    locked 64 KiB stack budget are reported as *over budget* with their
    measured need and are refused on device (section 10).
 
-The 64 KiB stack budget is normative for the firmware images. The host
-harness has its own explicit stack and its numbers are **not** RV32 numbers.
+The 64 KiB floor is normative for the firmware images. The stack budget is
+per platform (ADR 0008): qemu_riscv32 and qemu_riscv64 declare 320 KiB, so the
+rows marked *over budget* below are over the floor, not over those qemu
+budgets, and they run there. The host harness has its own explicit stack and
+its numbers are **not** RV32 numbers.
 
 ## 2. Environment
 
@@ -335,12 +338,14 @@ verdicts are in section 10.4.
 Counts:
 
 - **Host**: 44 of 44 measured rows PASS; heap peak 0 on all of them.
-- **RV32IMAC**: 55 per-operation shim rows measured, 32 run and 23 are over
-  budget and refused; plus secure boot and the trap/transport/entropy
-  self-checks, whole boot PASS at 48,244 B (measurement image) / 46,612 B
-  (normal image) of 65,536.
-- **RV64GC**: 55 per-operation shim rows measured, 32 run and 23 over budget;
-  secure boot (LMS, HSS, ML-DSA-65) PASS, whole boot 46,776 B of 65,536.
+- **RV32IMAC**: 55 per-operation shim rows measured against the 64 KiB floor,
+  32 run and 23 over it; ADR 0008 declares 320 KiB for qemu_riscv32, where all
+  of them run (the commit that declared it re-ran the matrix with every row
+  status 0). Secure boot and the trap/transport/entropy self-checks pass; the
+  normal image's whole boot is 46,628 B of 327,680.
+- **RV64GC**: same matrix; ADR 0008 declares 320 KiB for qemu_riscv64. Secure
+  boot (LMS, HSS, ML-DSA-65) PASS, whole boot 46,776 B (recorded against the
+  floor).
 
 ### 7.1 What would be needed to bring each over-budget operation to bare metal
 

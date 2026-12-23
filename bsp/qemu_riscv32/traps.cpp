@@ -183,7 +183,7 @@ bool run_trap_self_test(Uart16550& uart) noexcept {
   // PMP must be programmed before the guard probe below. qemu honors the
   // entries; this is not a silicon claim.
   const pqfw::Result<void> pmp = configure_pmp();
-  uart.write(pmp.is_ok() ? "pmp: PASS (rodata RO, csp RW/NX, guard no-access)\n"
+  uart.write(pmp.is_ok() ? "pmp: PASS (rodata RO, csp RW/NX, stack guards no-access)\n"
                         : "pmp: FAIL\n");
   if (pmp.is_err()) {
     uart.write("pmp faults routed during configure=");
@@ -230,20 +230,27 @@ bool run_trap_self_test(Uart16550& uart) noexcept {
   // Fault routing: an illegal instruction goes through FaultHandler.
   __asm__ volatile(".word 0x00000000");
 
-  // PMP guard probe: a load from the no-access canary page must trap. The
-  // load is forced to its 4-byte encoding so mepc + 4 resumes correctly.
+  // PMP guard probes: a load from either no-access guard page must trap. The
+  // loads are forced to their 4-byte encodings so mepc + 4 resumes correctly.
+  // The canary page catches an upward overrun; the page below _sstack catches
+  // a downward underflow before it can reach the CSP reservation.
   {
-    const volatile pqfw::u32* guard = pqfw::bsp::pmp_guard_page();
-    pqfw::u32 stolen = 0U;
-    __asm__ volatile(
-        ".option push\n"
-        ".option norvc\n"
-        "lw %0, 0(%1)\n"
-        ".option pop\n"
-        : "=r"(stolen)
-        : "r"(guard)
-        : "memory");
-    (void)stolen;
+    const volatile pqfw::u32* guards[2] = {
+        pqfw::bsp::pmp_guard_page(),
+        pqfw::bsp::pmp_stack_guard_page(),
+    };
+    for (pqfw::u32 index = 0U; index < 2U; ++index) {
+      pqfw::u32 stolen = 0U;
+      __asm__ volatile(
+          ".option push\n"
+          ".option norvc\n"
+          "lw %0, 0(%1)\n"
+          ".option pop\n"
+          : "=r"(stolen)
+          : "r"(guards[index])
+          : "memory");
+      (void)stolen;
+    }
   }
 
   disable_timer_interrupts();
@@ -266,11 +273,14 @@ bool run_trap_self_test(Uart16550& uart) noexcept {
   uart.write_hex(stats.faults_routed);
   uart.write("\n");
 
+  // Three routed faults: the illegal instruction, the load from the overflow
+  // guard page above the stack, and the load from the underflow guard page
+  // below it.
   const bool ok = accepted && refused && stats.timer_interrupts >= 2U &&
                   stats.watchdog_kicks == 1U &&
                   stats.watchdog_early_refused == 1U &&
                   stats.watchdog_expiries == 1U && stats.service_calls == 1U &&
-                  stats.faults_routed == 2U;
+                  stats.faults_routed == 3U;
   uart.write(ok ? "traps: PASS\n" : "traps: FAIL\n");
   return ok;
 }
