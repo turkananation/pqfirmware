@@ -7,10 +7,40 @@ name = "pqcore-ct"
 version = "0.1.0"
 
 [[package]]
+name = "pqcore-drbg"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-hash",
+ "pqcore-secret",
+ "pqcore-types",
+]
+
+[[package]]
+name = "pqcore-fndsa"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-hash",
+ "pqcore-secret",
+ "pqcore-types",
+]
+
+[[package]]
 name = "pqcore-hash"
 version = "0.1.0"
 dependencies = [
  "pqcore-ct",
+ "pqcore-secret",
+ "pqcore-types",
+]
+
+[[package]]
+name = "pqcore-hqc"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-hash",
  "pqcore-secret",
  "pqcore-types",
 ]
@@ -26,6 +56,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqcore-math"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-types",
+]
+
+[[package]]
 name = "pqcore-mldsa"
 version = "0.1.0"
 dependencies = [
@@ -36,12 +74,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqcore-mlkem"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-hash",
+ "pqcore-math",
+ "pqcore-secret",
+ "pqcore-types",
+]
+
+[[package]]
 name = "pqcore-rv32-shim"
 version = "0.1.0"
 dependencies = [
+ "pqcore-drbg",
+ "pqcore-fndsa",
  "pqcore-hash",
+ "pqcore-hqc",
  "pqcore-lms",
  "pqcore-mldsa",
+ "pqcore-mlkem",
+ "pqcore-secret",
+ "pqcore-slhdsa",
+ "pqcore-types",
 ]
 
 [[package]]
@@ -49,6 +105,16 @@ name = "pqcore-secret"
 version = "0.1.0"
 dependencies = [
  "pqcore-ct",
+]
+
+[[package]]
+name = "pqcore-slhdsa"
+version = "0.1.0"
+dependencies = [
+ "pqcore-ct",
+ "pqcore-hash",
+ "pqcore-secret",
+ "pqcore-types",
 ]
 
 [[package]]

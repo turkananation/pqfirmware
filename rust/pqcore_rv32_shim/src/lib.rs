@@ -1,29 +1,43 @@
-//! Minimal `no_std` PQCore binding for the freestanding RV32 boot image.
+//! no_std PQCore binding for the freestanding RISC-V boot images (RV32 and
+//! RV64).
 //!
 //! The full PQCore C ABI (`pqcore-ffi`) pulls in the std platform and cannot
-//! be linked into a `-nostdlib` RV32 image. This crate links only the portable
-//! `pqcore-hash`, `pqcore-mldsa` and `pqcore-lms` crates and exports C
-//! functions:
+//! be linked into a `-nostdlib` image. This crate links the portable no_std
+//! PQCore algorithm crates directly and exports the C ABI subset the firmware
+//! engine table binds:
 //!
-//! - [`pqfw_rv32_sha3_256`]  - SHA3-256 over one contiguous buffer.
-//! - [`pqfw_rv32_mldsa65_verify`] - ML-DSA-65 verify with a context string.
-//! - [`pqfw_rv32_lms_verify`] / [`pqfw_rv32_hss_verify`] - LMS/HSS verify.
-//! - [`pqfw_rv32_hss_levels`] - parse an HSS public key's level count.
+//! - module lifecycle stubs, SHA-256 / SHA3-256, random bytes (HMAC_DRBG
+//!   SP 800-90A seeded from the firmware entropy callback);
+//! - ML-DSA 44/65/87 keygen/sign/verify, ML-KEM 512/768/1024
+//!   keygen/encaps/decaps, SLH-DSA-SHA2-128f keygen/sign/verify;
+//! - LMS/HSS verification and the HSS level count.
 //!
-//! LMS/HSS and ML-DSA-65 are both available for the RV32 secure boot. LMS/HSS
-//! is hash-based and its verification stack is a small fraction of the 64 KiB
-//! budget; ML-DSA-65 verify fits too since PQCore reduced its RV32 stack
-//! high-water from 116,484 to 46,228 bytes. The image format selects the
-//! algorithm, so both remain supported.
+//! The experimental FN-DSA-512/1024 and HQC-128/192/256 crates have no PQCore
+//! C ABI entry; they are exported as `pqfw_shim_*` functions, marked
+//! non-approved in their service output, and are never claimed approved.
 //!
-//! Return value: 0 on success, a negative value on failure. This is a test
-//! bring-up binding, not a validated module: no lifecycle, self-tests or
-//! service indicator are implemented here. The C++ side keeps the fail-closed
-//! engine-table contract.
+//! Every export refuses with a typed error when its known stack need cannot
+//! fit the locked 64 KiB budget. This is a bring-up binding, not a validated
+//! module: the service indicator is always non-approved. The C++ side keeps
+//! the fail-closed engine-table contract.
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
+// The real interface of this crate is the C ABI: exports are called from C++
+// and several ABI mirror constants exist only for documentation, so rustc's
+// dead-code analysis cannot see their uses.
+#![allow(dead_code)]
 
+mod abi;
+mod measure;
+mod ops;
+mod rng;
+mod stack;
+
+#[cfg(not(test))]
 use core::panic::PanicInfo;
+
+#[cfg(test)]
+mod tests;
 
 use pqcore_hash::Sha3_256;
 use pqcore_lms::kernel::PortableLmsKernel;
@@ -49,6 +63,7 @@ pub const TEST_LMS_PUBLIC_KEY_BYTES: u32 = 56;
 /// LMS signature length for [`TEST_LMS_SPEC`] (4 + 1124 + 4 + 160 = 1292).
 pub const TEST_LMS_SIGNATURE_BYTES: u32 = 1292;
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &PanicInfo<'_>) -> ! {
     // A panic in the RV32 image has no unwinder and no console: park forever.
@@ -230,12 +245,6 @@ pub unsafe extern "C" fn pqfw_rv32_hss_verify(
     }
 }
 
-/// Parses an HSS public key and writes its level count to `levels_out`.
-///
-/// # Safety
-///
-/// `public_key` must be valid for `public_key_len` reads and `levels_out` for
-/// one write.
 /// Encodes the LMS public key for [`TEST_LMS_SPEC`].
 ///
 /// This is a test-only key path: the seed is caller-provided test material,
@@ -338,6 +347,12 @@ pub unsafe extern "C" fn pqfw_rv32_lms_test_sign(
     }
 }
 
+/// Parses an HSS public key and writes its level count to `levels_out`.
+///
+/// # Safety
+///
+/// `public_key` must be valid for `public_key_len` reads and `levels_out` for
+/// one write.
 #[no_mangle]
 pub unsafe extern "C" fn pqfw_rv32_hss_levels(
     public_key: *const u8,

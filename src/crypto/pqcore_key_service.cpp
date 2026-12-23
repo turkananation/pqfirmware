@@ -265,6 +265,9 @@ PqcoreKeyService::MldsaParams PqcoreKeyService::mldsa_params(
     case KeyKind::kMlKem1024:
     case KeyKind::kSlhDsa128f:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       break;
   }
   return params;
@@ -307,6 +310,9 @@ PqcoreKeyService::MlkemParams PqcoreKeyService::mlkem_params(
     case KeyKind::kMlDsa87:
     case KeyKind::kSlhDsa128f:
     case KeyKind::kSharedSecret:
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       break;
   }
   return params;

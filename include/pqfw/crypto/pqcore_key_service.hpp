@@ -45,7 +45,9 @@
 // LMS/HSS signing is not wired: PQCore's C ABI exports verification only, and
 // the HSS P0 key-reuse rule defers any stateful signing service until the
 // remediation lands. FN-DSA and HQC exist in PQCore only as Rust crates with
-// no C ABI export, so they cannot be reached from firmware at all.
+// no C ABI export: the no_std RISC-V shim exports them as pqfw_shim_* entries
+// for measurement, marked non-approved, but they are not in the engine table
+// or this service layer, and they are never described as approved.
 //
 // Entropy is declared through the module before every randomized operation.
 // A refused declaration (or a PQCore entropy failure) latches the service,
@@ -96,6 +98,10 @@ constexpr usize public_key_bytes(KeyKind kind) noexcept {
     case KeyKind::kSlhDsa128f:
       return static_cast<usize>(abi::kPqcoreSlhdsa128fPublicKeyBytes);
     case KeyKind::kSharedSecret:
+      return 0U;
+    case KeyKind::kJournalMac:
+    case KeyKind::kKek:
+    case KeyKind::kAttestation:
       return 0U;
   }
   return 0U;

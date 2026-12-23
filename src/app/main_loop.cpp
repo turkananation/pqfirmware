@@ -292,11 +292,33 @@ extern "C" int pqfw_app_entropy_check(
   const pqfw::crypto::EntropySourceDeclaration declaration{
       pqfw::abi::kPqcoreEntropyClassTestMock, 256U};
   pqfw::crypto::DrbgManager drbg(*source, *api, 0U, declaration);
-  if (drbg.initialize().error() != pqfw::Error::kNotInitialized) {
-    return static_cast<int>(pqfw::Error::kPolicyDenied);
+  const pqfw::Result<void> initialized = drbg.initialize();
+  if (api->module_instantiate_drbg == nullptr) {
+    // No module boundary: the manager must latch instead of inventing
+    // randomness.
+    if (initialized.error() != pqfw::Error::kNotInitialized) {
+      return static_cast<int>(pqfw::Error::kPolicyDenied);
+    }
+    if (!drbg.is_latched()) {
+      return static_cast<int>(pqfw::Error::kFaultLatched);
+    }
+    return 0;
   }
-  if (!drbg.is_latched()) {
-    return static_cast<int>(pqfw::Error::kFaultLatched);
+  // A real DRBG boundary: initialization must succeed and two draws must
+  // differ (the source is a deterministic test source on qemu, but the DRBG
+  // output must still advance).
+  if (initialized.is_err()) {
+    return static_cast<int>(pqfw::Error::kEntropyFailure);
   }
-  return 0;
+  std::array<pqfw::u8, 32U> first{};
+  std::array<pqfw::u8, 32U> second{};
+  if (drbg.generate(pqfw::ByteSpan(first.data(), first.size())).is_err() ||
+      drbg.generate(pqfw::ByteSpan(second.data(), second.size())).is_err()) {
+    return static_cast<int>(pqfw::Error::kEntropyFailure);
+  }
+  bool differ = false;
+  for (pqfw::usize index = 0U; index < first.size(); ++index) {
+    differ = differ || (first[index] != second[index]);
+  }
+  return differ ? 0 : static_cast<int>(pqfw::Error::kPolicyDenied);
 }

@@ -1,12 +1,13 @@
-# Minimal no_std PQCore binding for the freestanding RV32 boot image.
+# no_std PQCore binding for the freestanding RISC-V boot images (RV32 and
+# RV64). The full pqcore C ABI (pqcore-ffi) depends on the std platform and
+# cannot be linked into a -nostdlib image. This shim links the portable no_std
+# PQCore algorithm crates directly and exports the subset of the pqcore C ABI
+# the firmware engine table binds, plus the experimental FN-DSA/HQC entry
+# points that the C ABI does not expose.
 #
-# The full pqcore C ABI (pqcore-ffi) depends on the std platform and cannot be
-# linked into a -nostdlib RV32 image. This shim links only the portable
-# pqcore-hash and pqcore-mldsa crates (plus their no_std dependencies) and
-# exposes exactly two C entry points: SHA3-256 and ML-DSA-65 verify.
-#
-# It is a firmware build-integration artifact: it lives here because pqfirmware
-# owns the RV32 image, and it consumes ../pqcore by path without modifying it.
+# It is a firmware build-integration artifact: it lives here because
+# pqfirmware owns the RISC-V images, and it consumes ../pqcore by path
+# without modifying it.
 
 [package]
 name = "pqcore-rv32-shim"
@@ -20,14 +21,26 @@ name = "pqcore_rv32_shim"
 crate-type = ["staticlib"]
 
 [dependencies]
+pqcore-types = { path = "../../../pqcore/crates/core/pqcore-types" }
+pqcore-secret = { path = "../../../pqcore/crates/secret/pqcore-secret" }
 pqcore-hash = { path = "../../../pqcore/crates/core/pqcore-hash" }
+pqcore-drbg = { path = "../../../pqcore/crates/core/pqcore-drbg" }
 pqcore-lms = { path = "../../../pqcore/crates/algos/pqcore-lms" }
 pqcore-mldsa = { path = "../../../pqcore/crates/algos/pqcore-mldsa" }
+pqcore-mlkem = { path = "../../../pqcore/crates/algos/pqcore-mlkem" }
+pqcore-slhdsa = { path = "../../../pqcore/crates/algos/pqcore-slhdsa" }
+pqcore-fndsa = { path = "../../../pqcore/crates/algos/experimental/pqcore-fndsa" }
+pqcore-hqc = { path = "../../../pqcore/crates/algos/experimental/pqcore-hqc" }
 
 [profile.release]
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# Host tests run the real algorithms; keeping them optimized avoids
+# minute-long Falcon key generation in an unoptimized test build.
+[profile.test]
+opt-level = 3
 
 # Standalone workspace: this crate is not a member of the pqcore workspace.
 [workspace]
