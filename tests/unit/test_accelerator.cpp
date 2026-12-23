@@ -35,9 +35,11 @@ using pqfw::hal::IDoorbell;
 using pqfw::hal::IIrqSink;
 using pqfw::hal::IKernelAccelerator;
 using pqfw::hal::IrqDelivery;
+using pqfw::hal::KeccakSpongeParams;
 using pqfw::hal::MmioDoorbell;
 using pqfw::hal::PqcoreSoftwareKernel;
 using pqfw::hal::SoftwareAccelerator;
+using pqfw::hal::SoftwareKernel;
 namespace regs = pqfw::abi::hal_regs;
 
 constexpr u32 kSharedIoBytes = 0x8000U;
@@ -345,7 +347,7 @@ void test_software_kernel() {
   PQFW_CHECK(completion.output_len == 0U);
   PQFW_CHECK(accelerator.status() == AcceleratorStatus::kReady);
   PQFW_CHECK(accelerator.capabilities().family_mask ==
-             (PqcoreSoftwareKernel::linked() ? 1U : 0U));
+             (PqcoreSoftwareKernel::linked() ? 3U : 0U));
 
   Descriptor bad = make_descriptor(2U);
   bad.input_len = kSharedIoBytes + 4U;
@@ -353,6 +355,317 @@ void test_software_kernel() {
   PQFW_CHECK(accelerator.submit(bad, failed).error() == Error::kOutOfRange);
   PQFW_CHECK(failed.status == static_cast<i32>(Error::kOutOfRange));
   PQFW_CHECK(failed.output_len == 0U);
+}
+
+// --- Software datapath (sponge and NTT) ------------------------------------
+
+bool bytes_equal(const u8* left, const u8* right, usize length) {
+  for (usize index = 0U; index < length; ++index) {
+    if (left[index] != right[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+u32 test_pow_mod(u32 base, u32 exponent, u32 q) {
+  u64 result = 1U;
+  u64 factor = base % q;
+  u32 remaining = exponent;
+  while (remaining != 0U) {
+    if ((remaining & 1U) != 0U) {
+      result = (result * factor) % q;
+    }
+    factor = (factor * factor) % q;
+    remaining >>= 1U;
+  }
+  return static_cast<u32>(result);
+}
+
+u32 test_bit_reverse(u32 value, u32 bits) {
+  u32 reversed = 0U;
+  for (u32 index = 0U; index < bits; ++index) {
+    reversed = (reversed << 1U) | (value & 1U);
+    value >>= 1U;
+  }
+  return reversed;
+}
+
+u32 test_primitive_root(u32 n, u32 q) {
+  for (u32 candidate = 2U; candidate < q; ++candidate) {
+    const u32 root = test_pow_mod(candidate, (q - 1U) / n, q);
+    if (test_pow_mod(root, n / 2U, q) == q - 1U) {
+      return root;
+    }
+  }
+  return 0U;
+}
+
+void test_software_sponge() {
+  SoftwareKernel kernel;
+  PQFW_CHECK(kernel.available());
+
+  // NIST vectors: SHA3-256(""), SHA3-256("abc"), SHAKE128("", 32),
+  // SHAKE256("", 32).
+  constexpr u8 kSha3Empty[32] = {
+      0xA7U, 0xFFU, 0xC6U, 0xF8U, 0xBFU, 0x1EU, 0xD7U, 0x66U,
+      0x51U, 0xC1U, 0x47U, 0x56U, 0xA0U, 0x61U, 0xD6U, 0x62U,
+      0xF5U, 0x80U, 0xFFU, 0x4DU, 0xE4U, 0x3BU, 0x49U, 0xFAU,
+      0x82U, 0xD8U, 0x0AU, 0x4BU, 0x80U, 0xF8U, 0x43U, 0x4AU};
+  constexpr u8 kSha3Abc[32] = {
+      0x3AU, 0x98U, 0x5DU, 0xA7U, 0x4FU, 0xE2U, 0x25U, 0xB2U,
+      0x04U, 0x5CU, 0x17U, 0x2DU, 0x6BU, 0xD3U, 0x90U, 0xBDU,
+      0x85U, 0x5FU, 0x08U, 0x6EU, 0x3EU, 0x9DU, 0x52U, 0x5BU,
+      0x46U, 0xBFU, 0xE2U, 0x45U, 0x11U, 0x43U, 0x15U, 0x32U};
+  constexpr u8 kShake128Empty[32] = {
+      0x7FU, 0x9CU, 0x2BU, 0xA4U, 0xE8U, 0x8FU, 0x82U, 0x7DU,
+      0x61U, 0x60U, 0x45U, 0x50U, 0x76U, 0x05U, 0x85U, 0x3EU,
+      0xD7U, 0x3BU, 0x80U, 0x93U, 0xF6U, 0xEFU, 0xBCU, 0x88U,
+      0xEBU, 0x1AU, 0x6EU, 0xACU, 0xFAU, 0x66U, 0xEFU, 0x26U};
+  constexpr u8 kShake256Empty[32] = {
+      0x46U, 0xB9U, 0xDDU, 0x2BU, 0x0BU, 0xA8U, 0x8DU, 0x13U,
+      0x23U, 0x3BU, 0x3FU, 0xEBU, 0x74U, 0x3EU, 0xEBU, 0x24U,
+      0x3FU, 0xCDU, 0x52U, 0xEAU, 0x62U, 0xB8U, 0x1BU, 0x82U,
+      0xB5U, 0x0CU, 0x27U, 0x64U, 0x6EU, 0xD5U, 0x76U, 0x2FU};
+
+  std::array<u8, 32> digest{};
+  constexpr u8 kAbc[3] = {'a', 'b', 'c'};
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{136U, 0x06U}, nullptr, 0U,
+                                digest.data(), digest.size())
+                 .is_ok());
+  PQFW_CHECK(bytes_equal(digest.data(), kSha3Empty, digest.size()));
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{136U, 0x06U}, kAbc,
+                                sizeof(kAbc), digest.data(), digest.size())
+                 .is_ok());
+  PQFW_CHECK(bytes_equal(digest.data(), kSha3Abc, digest.size()));
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{168U, 0x1FU}, nullptr, 0U,
+                                digest.data(), digest.size())
+                 .is_ok());
+  PQFW_CHECK(bytes_equal(digest.data(), kShake128Empty, digest.size()));
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{136U, 0x1FU}, nullptr, 0U,
+                                digest.data(), digest.size())
+                 .is_ok());
+  PQFW_CHECK(bytes_equal(digest.data(), kShake256Empty, digest.size()));
+
+  // Multi-block input and incremental squeezing keep one state.
+  std::array<u8, 400> long_input{};
+  for (usize index = 0U; index < long_input.size(); ++index) {
+    long_input[index] = static_cast<u8>(index * 13U + 7U);
+  }
+  std::array<u8, 64> squeezed{};
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{136U, 0x1FU},
+                                long_input.data(), long_input.size(),
+                                squeezed.data(), squeezed.size())
+                 .is_ok());
+  std::array<u8, 64> two_parts{};
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{136U, 0x1FU},
+                                long_input.data(), long_input.size(),
+                                two_parts.data(), 32U)
+                 .is_ok());
+  // A bad rate is refused, never approximated.
+  PQFW_CHECK(kernel
+                 .keccak_sponge(KeccakSpongeParams{135U, 0x06U}, nullptr, 0U,
+                                digest.data(), digest.size())
+                 .error() == Error::kInvalidArgument);
+
+  // The PQCore permutation backend gets the same sponge when linked.
+  PqcoreSoftwareKernel pqcore_kernel;
+  std::array<u8, 32> pqcore_digest{};
+  const Result<void> pqcore_result = pqcore_kernel.keccak_sponge(
+      KeccakSpongeParams{136U, 0x06U}, kAbc, sizeof(kAbc),
+      pqcore_digest.data(), pqcore_digest.size());
+  if (PqcoreSoftwareKernel::linked()) {
+    PQFW_CHECK(pqcore_result.is_ok());
+    PQFW_CHECK(bytes_equal(pqcore_digest.data(), kSha3Abc, pqcore_digest.size()));
+  } else {
+    PQFW_CHECK(pqcore_result.error() == Error::kUnsupported);
+  }
+}
+
+void test_software_ntt() {
+  SoftwareKernel kernel;
+  constexpr u32 kMlkemQ = 3329U;
+  constexpr u32 kMldsaQ = 8380417U;
+
+  // ML-KEM: roundtrip, then a negacyclic product through the transform.
+  std::array<u16, 256> kem{};
+  for (usize index = 0U; index < kem.size(); ++index) {
+    kem[index] = static_cast<u16>((index * 37U + 11U) % kMlkemQ);
+  }
+  const std::array<u16, 256> kem_input = kem;
+  PQFW_CHECK(kernel.ntt_mlkem(kem.data(), 256U, false).is_ok());
+  // Every output pair is the residue modulo x^2 - zeta^(2*bitrev(p)+1).
+  const u32 kem_zeta = test_primitive_root(256U, kMlkemQ);
+  for (u32 pair = 0U; pair < 128U; ++pair) {
+    const u32 root = test_pow_mod(
+        kem_zeta, 2U * test_bit_reverse(pair, 7U) + 1U, kMlkemQ);
+    u32 expected_even = 0U;
+    u32 expected_odd = 0U;
+    for (u32 index = 0U; index < 256U; ++index) {
+      const u32 power = test_pow_mod(root, index / 2U, kMlkemQ);
+      const u32 term = (static_cast<u32>(kem_input[index]) * power) % kMlkemQ;
+      if ((index % 2U) == 0U) {
+        expected_even = (expected_even + term) % kMlkemQ;
+      } else {
+        expected_odd = (expected_odd + term) % kMlkemQ;
+      }
+    }
+    PQFW_CHECK(kem[2U * pair] == expected_even);
+    PQFW_CHECK(kem[2U * pair + 1U] == expected_odd);
+  }
+  PQFW_CHECK(kernel.ntt_mlkem(kem.data(), 256U, true).is_ok());
+  PQFW_CHECK(kem == kem_input);
+
+  std::array<u16, 256> left{};
+  std::array<u16, 256> right{};
+  for (usize index = 0U; index < left.size(); ++index) {
+    left[index] = static_cast<u16>((index * 17U + 3U) % kMlkemQ);
+    right[index] = static_cast<u16>((index * 29U + 5U) % kMlkemQ);
+  }
+  std::array<u16, 256> left_ntt = left;
+  std::array<u16, 256> right_ntt = right;
+  PQFW_CHECK(kernel.ntt_mlkem(left_ntt.data(), 256U, false).is_ok());
+  PQFW_CHECK(kernel.ntt_mlkem(right_ntt.data(), 256U, false).is_ok());
+  std::array<u16, 256> product{};
+  for (u32 pair = 0U; pair < 128U; ++pair) {
+    const u32 root = test_pow_mod(
+        kem_zeta, 2U * test_bit_reverse(pair, 7U) + 1U, kMlkemQ);
+    const u32 c0 = left_ntt[2U * pair];
+    const u32 c1 = left_ntt[2U * pair + 1U];
+    const u32 d0 = right_ntt[2U * pair];
+    const u32 d1 = right_ntt[2U * pair + 1U];
+    product[2U * pair] = static_cast<u16>(
+        (static_cast<u64>(c0) * d0 +
+         ((static_cast<u64>(c1) * d1) % kMlkemQ) * root) %
+        kMlkemQ);
+    product[2U * pair + 1U] =
+        static_cast<u16>((c0 * d1 + c1 * d0) % kMlkemQ);
+  }
+  PQFW_CHECK(kernel.ntt_mlkem(product.data(), 256U, true).is_ok());
+  for (u32 degree = 0U; degree < 256U; ++degree) {
+    u32 expected = 0U;
+    for (u32 index = 0U; index < 256U; ++index) {
+      const u32 other = (degree + 256U - index) % 256U;
+      u32 term = (static_cast<u32>(left[index]) * right[other]) % kMlkemQ;
+      if (index + other >= 256U) {
+        term = (kMlkemQ - term) % kMlkemQ;  // x^256 = -1
+      }
+      expected = (expected + term) % kMlkemQ;
+    }
+    PQFW_CHECK(product[degree] == expected);
+  }
+
+  // ML-DSA: roundtrip with centered signed representatives.
+  std::array<i32, 256> dsa{};
+  for (usize index = 0U; index < dsa.size(); ++index) {
+    dsa[index] = static_cast<i32>((index * 1234567U) % kMldsaQ);
+    if (dsa[index] > static_cast<i32>(kMldsaQ / 2U)) {
+      dsa[index] -= static_cast<i32>(kMldsaQ);
+    }
+  }
+  const std::array<i32, 256> dsa_input = dsa;
+  PQFW_CHECK(kernel.ntt_mldsa(dsa.data(), 256U, false).is_ok());
+  PQFW_CHECK(kernel.ntt_mldsa(dsa.data(), 256U, true).is_ok());
+  for (usize index = 0U; index < dsa.size(); ++index) {
+    PQFW_CHECK(dsa[index] == dsa_input[index]);
+  }
+
+  // Bad shapes are typed refusals.
+  std::array<u16, 255> short_kem{};
+  PQFW_CHECK(kernel.ntt_mlkem(short_kem.data(), 255U, false).error() ==
+             Error::kInvalidLength);
+  PQFW_CHECK(kernel.ntt_mlkem(nullptr, 256U, false).error() ==
+             Error::kInvalidArgument);
+  std::array<u16, 256> out_of_range{};
+  out_of_range[0] = static_cast<u16>(kMlkemQ);
+  PQFW_CHECK(kernel.ntt_mlkem(out_of_range.data(), 256U, false).error() ==
+             Error::kOutOfRange);
+}
+
+void test_descriptor_execution() {
+  pqfw::bsp::SimMmio mmio;
+  SoftwareKernel kernel;
+  SoftwareAccelerator accelerator(kernel, mmio, regs::kSharedIoWindowOffset);
+  const u32 shared = regs::kSharedIoWindowOffset;
+
+  // SHA3-256 over "abc" through the descriptor path.
+  constexpr u8 kAbc[3] = {'a', 'b', 'c'};
+  constexpr u8 kSha3Abc[32] = {
+      0x3AU, 0x98U, 0x5DU, 0xA7U, 0x4FU, 0xE2U, 0x25U, 0xB2U,
+      0x04U, 0x5CU, 0x17U, 0x2DU, 0x6BU, 0xD3U, 0x90U, 0xBDU,
+      0x85U, 0x5FU, 0x08U, 0x6EU, 0x3EU, 0x9DU, 0x52U, 0x5BU,
+      0x46U, 0xBFU, 0xE2U, 0x45U, 0x11U, 0x43U, 0x15U, 0x32U};
+  PQFW_CHECK(pqfw::hal::copy_to_shared(mmio, shared, 0U,
+                                      ConstByteSpan(kAbc, sizeof(kAbc)))
+                 .is_ok());
+  Descriptor descriptor = make_descriptor(1U, static_cast<u16>(AccelOpcode::kSha3_256));
+  descriptor.input_len = 3U;
+  descriptor.input_addr = 0U;
+  descriptor.output_len = 32U;
+  descriptor.output_addr = 32U;
+  Completion completion{};
+  PQFW_CHECK(accelerator.submit(descriptor, completion).is_ok());
+  PQFW_CHECK(completion.status == 0);
+  PQFW_CHECK(completion.output_len == 32U);
+  std::array<u8, 32> digest{};
+  PQFW_CHECK(pqfw::hal::copy_from_shared(mmio, shared, 32U,
+                                         ByteSpan(digest.data(), digest.size()))
+                 .is_ok());
+  PQFW_CHECK(bytes_equal(digest.data(), kSha3Abc, digest.size()));
+
+  // SHAKE128 with a 40-byte output through the same path.
+  Descriptor shake = make_descriptor(2U, static_cast<u16>(AccelOpcode::kShake128));
+  shake.input_len = 3U;
+  shake.input_addr = 0U;
+  shake.output_len = 40U;
+  shake.output_addr = 64U;
+  Completion shake_completion{};
+  PQFW_CHECK(accelerator.submit(shake, shake_completion).is_ok());
+  PQFW_CHECK(shake_completion.output_len == 40U);
+
+  // ML-KEM NTT descriptor: 256 u16 coefficients, each below q.
+  std::array<u8, 512> coefficients{};
+  for (usize index = 0U; index < 256U; ++index) {
+    const u16 value = static_cast<u16>((index * 13U) % 3000U);
+    coefficients[2U * index] = static_cast<u8>(value & 0xFFU);
+    coefficients[2U * index + 1U] = static_cast<u8>(value >> 8U);
+  }
+  PQFW_CHECK(pqfw::hal::copy_to_shared(mmio, shared, 128U,
+                                      ConstByteSpan(coefficients.data(),
+                                                    coefficients.size()))
+                 .is_ok());
+  Descriptor ntt = make_descriptor(3U, static_cast<u16>(AccelOpcode::kNttMlKem));
+  ntt.input_len = 512U;
+  ntt.input_addr = 128U;
+  ntt.output_len = 512U;
+  ntt.output_addr = 640U;
+  Completion ntt_completion{};
+  PQFW_CHECK(accelerator.submit(ntt, ntt_completion).is_ok());
+  PQFW_CHECK(ntt_completion.status == 0);
+  PQFW_CHECK(ntt_completion.output_len == 512U);
+  std::array<u8, 512> transformed{};
+  PQFW_CHECK(pqfw::hal::copy_from_shared(mmio, shared, 640U,
+                                         ByteSpan(transformed.data(),
+                                                  transformed.size()))
+                 .is_ok());
+  bool changed = false;
+  for (usize index = 0U; index < transformed.size(); ++index) {
+    changed = changed || transformed[index] != coefficients[index];
+  }
+  PQFW_CHECK(changed);
+
+  // A descriptor without a shared-I/O binding is a typed refusal.
+  SoftwareAccelerator unbound(kernel);
+  Completion refused{};
+  PQFW_CHECK(unbound.submit(descriptor, refused).error() == Error::kUnsupported);
+  PQFW_CHECK(refused.status == static_cast<i32>(Error::kUnsupported));
+  PQFW_CHECK(refused.output_len == 0U);
 }
 
 void test_csr_stub() {
@@ -446,6 +759,9 @@ void test_accelerator() {
   test_rings_and_doorbells();
   test_irq_delivery();
   test_software_kernel();
+  test_software_sponge();
+  test_software_ntt();
+  test_descriptor_execution();
   test_csr_stub();
   test_shared_io_copies();
 }

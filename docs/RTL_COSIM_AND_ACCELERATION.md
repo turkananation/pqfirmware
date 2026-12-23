@@ -142,7 +142,7 @@ Honest limit: only the 4 KiB CSR window is modeled; mailbox, shared I/O, key
 vault and OTP are rejected as out of range rather than answered. The RTL is a
 register stub with no datapath, and Verilator is not the device.
 
-### Item 10 result - rings, DMA and acceleration: partial (rings and Keccak binding real, no datapath)
+### Item 10 result - rings, DMA and acceleration: partial (sponge and NTT kernels bound in software, no datapath)
 
 Files:
 
@@ -150,12 +150,25 @@ Files:
   and completion ABI codecs and validation, `IDoorbell`/`MmioDoorbell`, SPSC
   H2D/D2H rings with head/tail doorbells and a CRC-32C side-band,
   `IrqDelivery`, bounded shared-I/O copies, and the accelerator contracts.
-- `include/pqfw/hal/...` bindings: `PqcoreSoftwareKernel`
-  (`IKernelAccelerator` -> PQCore `SoftwareKeccakAccelerator`),
-  `CsrStubKernel`, `SoftwareAccelerator`, `CsrStubAccelerator`.
+- `IKernelAccelerator` is the one kernel interface the firmware calls
+  regardless of backend: `keccak_permute`, the Keccak sponge
+  (`keccak_sponge`, absorb/squeeze over the permutation, with SHA3-256,
+  SHAKE128 and SHAKE256 parameters), and `ntt_mlkem`/`ntt_mldsa` (forward and
+  inverse).
+- `SoftwareKernel` is the portable software datapath: a Keccak-f[1600]
+  permutation, the sponge over it, and a quadratic-CRT NTT for both
+  q = 3329 (ML-KEM) and q = 8380417 (ML-DSA).
+- `SoftwareAccelerator` executes descriptors through the kernel over the
+  shared-I/O window (`IMmio`): SHA3-256/SHAKE128/SHAKE256 and NTT/INTT
+  opcodes. Without a shared-I/O binding or without a datapath it reports a
+  typed `kUnsupported` completion; it never returns a fake answer.
 - `rust/pqcore_accel_bridge/` - a no_std staticlib that instantiates PQCore's
   `SoftwareKeccakAccelerator` (the `KeccakAccelerator` trait) and exposes a
   checked C ABI; it consumes `../pqcore` by path and does not modify it.
+  `PqcoreSoftwareKernel` binds it and inherits the sponge over that
+  permutation.
+- `CsrStubKernel`, `CsrStubAccelerator` - unchanged policy: the CSR stub has
+  no datapath and every request is a typed `kUnsupported`.
 - `tests/unit/test_accelerator.cpp`.
 - `Makefile.pqfw` - `pqcore-accel-bridge` and `test-accel`.
 
@@ -163,29 +176,37 @@ Commands and observed output:
 
 ```sh
 make -f Makefile.pqfw test
-# pqfw layered host tests: 4408 checks, 0 failures
-
-make -f Makefile.pqfw test-accel
-# pqfw layered host tests: 4410 checks, 0 failures
+# pqfw layered host tests: 5405 checks, 0 failures
+# RESULT: PASS
 ```
 
-The `test-accel` binary links the PQCore bridge: the Keccak-f[1600] result of
-`PqcoreSoftwareKernel` matches an independent test-local reference, and an
-unsupported shape or a null pointer is refused. Without the bridge the same
-kernel fails closed (`kUnsupported`) and leaves the state untouched. The CSR
+The tests cover NIST sponge vectors (SHA3-256(""), SHA3-256("abc"),
+SHAKE128(""), SHAKE256("")), the NTT roundtrip, the CRT remainder of every
+output pair checked against direct polynomial reduction, and a negacyclic
+product computed in the transform domain and compared with schoolbook
+multiplication. The descriptor path is driven over `SimMmio`: SHA3-256("abc")
+executes through the kernel and its digest is checked, SHAKE128 output length
+is honoured, and an ML-KEM NTT descriptor transforms 256 coefficients. The CSR
 stub is driven over `SimMmio`: it consumes a descriptor from the H2D ring,
 posts a failure completion on the D2H ring, returns a typed
 `Error::kUnsupported` (never a successful fake completion), and its zeroize
-request reaches the CSR magic strobe.
+request reaches the CSR magic strobe. `PqcoreSoftwareKernel`'s permutation
+matches an independent reference when the bridge is linked.
 
-Honest limit: PQCore's accelerator traits are Rust traits with no C ABI, so
-only the Keccak permutation is bridged; the SHA3/SHAKE sponge and the NTT
-kernels are not bound and return `kUnsupported`. The rings are SPSC with the
+The software NTT is the firmware's canonical quadratic-CRT representation
+(pairs are residues modulo `x^2 - zeta^(2*bitrev(p)+1)`), verified by direct
+polynomial remainder and by multiplying in the transform domain. It is
+mathematically the ML-KEM/ML-DSA transform but not bit-identical to PQCore's
+Montgomery-domain NTT; that differential stays with PQCore's own software
+kernel.
+
+Honest limit: the CSR stub still has no datapath, so no PQForge HAL operation
+is executed by RTL, and co-simulation against a real Keccak/NTT datapath stays
+blocked on PQCore RTL (`READINESS_PLAN.md` item 4). The rings are SPSC with the
 slot CRC in firmware RAM, not hardware ring-RAM ECC; interrupt delivery is a
 polled service routine, not wired to a trap; the "DMA" is a bounded copy
 through the MMIO window with device lengths validated, not a DMA engine with
-address translation. The CSR stub has no datapath, so no PQForge HAL operation
-is executed by RTL.
+address translation.
 
 ### Item 11 result - PMP/MPU and tamper: complete (RV32 PMP, host-tested tamper wiring)
 
