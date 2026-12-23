@@ -40,6 +40,14 @@ PQCORE_FLAGS := -DPQFW_HAVE_PQCORE -I$(PQCORE_ROOT)/include
 PQCORE_LINK := $(PQCORE_LIB) -lpthread -ldl -lm
 PQCORE_TEST_BINARY := $(BUILD)/pqfw_tests_pqcore
 
+# Host measurement harness: every PQCore C ABI operation against the real
+# engine, with an mmap()ed measurement stack (0xA5 painting) and link-time
+# allocator wrapping for the heap peak. Prints one Markdown table row per
+# operation; the output feeds docs/ALGORITHM_DEMONSTRATION.md.
+MEASURE_BINARY := $(BUILD)/pqfw_measure_pqcore
+MEASURE_WRAP := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc \
+	-Wl,--wrap=free -Wl,--wrap=posix_memalign -Wl,--wrap=aligned_alloc
+
 # Firmware <-> RTL co-simulation: the host test suite linked against PQCore's
 # Verilated CSR model. The model is built by PQCore's own Makefile (never
 # edited here) and linked in-process; the adapter then drives the real RTL.
@@ -177,11 +185,13 @@ ARM_FLAGS := $(COMMON_FLAGS) $(ARM_ARCH) -ffreestanding -fno-stack-protector \
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
 SU_DIR := $(BUILD)/su
 
-.PHONY: all test test-pqcore test-verilator-cosim test-accel test-sanitize firmware run-firmware stack check \
+.PHONY: all test test-pqcore measure-pqcore test-verilator-cosim test-accel test-sanitize firmware run-firmware stack check \
 	check-layers check-no-heap check-abi check-stack check-misra tidy clean \
 	pqcore-engine pqcore-verilator-model pqcore-accel-bridge firmware-riscv32 run-firmware-riscv32 \
+	firmware-riscv32-measure run-firmware-riscv32-measure \
 	run-firmware-riscv32-transport \
 	firmware-riscv64 run-firmware-riscv64 \
+	firmware-riscv64-measure run-firmware-riscv64-measure \
 	firmware-aarch64 run-firmware-aarch64 \
 	firmware-s390x run-firmware-s390x \
 	firmware-arm-cortexm3 run-firmware-arm-cortexm3
@@ -210,6 +220,16 @@ $(PQCORE_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) 
 
 test-pqcore: $(PQCORE_TEST_BINARY)
 	./$(PQCORE_TEST_BINARY)
+
+# Host measurement matrix over the full PQCore C ABI (ML-DSA 44/65/87,
+# ML-KEM 512/768/1024, SLH-DSA-128f, SHA-256, SHA3-256, random bytes).
+$(MEASURE_BINARY): tests/measure/measure_pqcore.cpp tests/measure/measure_heap.cpp tests/measure/measure_heap.hpp $(HEADERS) pqcore-engine | $(BUILD)
+	$(CXX) $(CPPFLAGS) -Ibsp -I$(PQCORE_ROOT)/include $(COMMON_FLAGS) \
+		tests/measure/measure_pqcore.cpp tests/measure/measure_heap.cpp \
+		$(MEASURE_WRAP) $(PQCORE_LINK) -o $@
+
+measure-pqcore: $(MEASURE_BINARY)
+	./$(MEASURE_BINARY)
 
 # Builds the PQCore Verilated CSR model with PQCore's own Makefile, then runs
 # the whole host suite with the model linked in. The model's own 112-check
@@ -286,6 +306,29 @@ $(RV32_ELF): $(RV32_OBJECTS) $(RV32_PQCORE_LIB) linker/qemu_riscv32.ld
 		-Wl,-Map=$(RV32_BUILD)/pqfw_firmware_rv32.map $(RV32_OBJECTS) \
 		$(RV32_PQCORE_LIB) -o $@
 
+# Per-operation stack measurement build of the RV32 image: the same source
+# list and shim, compiled with -DPQFW_STACK_MEASURE into a separate object
+# directory. The normal image and its recorded UART output are unchanged.
+RV32_MEASURE_BUILD := $(BUILD)/rv32-measure
+RV32_MEASURE_ELF := $(RV32_MEASURE_BUILD)/pqfw_firmware_rv32_measure.elf
+RV32_MEASURE_FLAGS := $(RV32_FLAGS) -DPQFW_STACK_MEASURE
+RV32_MEASURE_OBJECTS := $(patsubst %.cpp,$(RV32_MEASURE_BUILD)/%.o,$(RV32_SOURCES))
+
+firmware-riscv32-measure: $(RV32_MEASURE_ELF)
+
+run-firmware-riscv32-measure: firmware-riscv32-measure
+	$(RISCV_QEMU) -machine virt -bios none -kernel $(RV32_MEASURE_ELF) -nographic
+
+$(RV32_MEASURE_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(RISCV_CXX) $(CPPFLAGS) $(RV32_MEASURE_FLAGS) -c $< -o $@
+
+$(RV32_MEASURE_ELF): $(RV32_MEASURE_OBJECTS) $(RV32_PQCORE_LIB) linker/qemu_riscv32.ld
+	$(RISCV_CXX) $(CPPFLAGS) $(RV32_MEASURE_FLAGS) -T linker/qemu_riscv32.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(RV32_MEASURE_BUILD)/pqfw_firmware_rv32_measure.map \
+		$(RV32_MEASURE_OBJECTS) $(RV32_PQCORE_LIB) -o $@
+
 # RV64GC image: freestanding RV64 startup + shared app, qemu `virt` layout.
 firmware-riscv64: $(RV64_ELF)
 
@@ -302,6 +345,29 @@ $(RV64_ELF): $(RV64_OBJECTS) linker/qemu_riscv64.ld
 	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_FLAGS) -T linker/qemu_riscv64.ld \
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(RV64_BUILD)/pqfw_firmware_rv64.map $(RV64_OBJECTS) -o $@
+
+# Per-operation/whole-boot stack measurement build of the RV64 image: the
+# same source list, compiled with -DPQFW_STACK_MEASURE into a separate object
+# directory. The normal image and its recorded UART output are unchanged.
+RV64_MEASURE_BUILD := $(BUILD)/rv64-measure
+RV64_MEASURE_ELF := $(RV64_MEASURE_BUILD)/pqfw_firmware_rv64_measure.elf
+RV64_MEASURE_FLAGS := $(RV64_FLAGS) -DPQFW_STACK_MEASURE
+RV64_MEASURE_OBJECTS := $(patsubst %.cpp,$(RV64_MEASURE_BUILD)/%.o,$(RV64_SOURCES))
+
+firmware-riscv64-measure: $(RV64_MEASURE_ELF)
+
+run-firmware-riscv64-measure: firmware-riscv64-measure
+	$(RISCV64_QEMU) -machine virt -bios none -kernel $(RV64_MEASURE_ELF) -nographic
+
+$(RV64_MEASURE_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_MEASURE_FLAGS) -c $< -o $@
+
+$(RV64_MEASURE_ELF): $(RV64_MEASURE_OBJECTS) linker/qemu_riscv64.ld
+	$(RISCV64_CXX) $(CPPFLAGS) $(RV64_MEASURE_FLAGS) -T linker/qemu_riscv64.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(RV64_MEASURE_BUILD)/pqfw_firmware_rv64_measure.map \
+		$(RV64_MEASURE_OBJECTS) -o $@
 
 # aarch64 user-mode: the same freestanding host-sim image, cross-compiled.
 firmware-aarch64: $(AARCH64_ELF)

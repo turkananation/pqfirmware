@@ -94,6 +94,44 @@ pqfw::u32 stack_used_bytes(pqfw::uptr painted_from) noexcept {
   return static_cast<pqfw::u32>(_estack - limit);
 }
 
+#if defined(PQFW_STACK_MEASURE)
+// Per-operation stack high-water for the measurement image
+// (-DPQFW_STACK_MEASURE, built by `make -f Makefile.pqfw
+// run-firmware-riscv32-measure`). Before each measured call the free stack
+// below the current frame is repainted; the scan afterwards reports how deep
+// that call went. The running maximum keeps the whole-boot figure valid even
+// though each repaint erases the previous operation's deepest byte.
+pqfw::u32 g_stack_high_water = 0U;
+pqfw::uptr g_painted_from = 0U;
+
+void measure_begin() noexcept { g_painted_from = paint_stack(); }
+
+void measure_end(pqfw::bsp::Uart16550& uart, const char* name) noexcept {
+  const pqfw::u32 used = stack_used_bytes(g_painted_from);
+  if (used > g_stack_high_water) {
+    g_stack_high_water = used;
+  }
+  const pqfw::u32 base = static_cast<pqfw::u32>(
+      reinterpret_cast<pqfw::uptr>(_estack) - g_painted_from);
+  const pqfw::u32 operation = (used > base) ? (used - base) : 0U;
+  uart.write("stack op ");
+  uart.write(name);
+  uart.write(": ");
+  uart.write_hex(operation);
+  uart.write(" bytes (depth ");
+  uart.write_hex(used);
+  uart.write(")\n");
+}
+
+pqfw::u32 measure_finish() noexcept {
+  const pqfw::u32 used = stack_used_bytes(g_painted_from);
+  if (used > g_stack_high_water) {
+    g_stack_high_water = used;
+  }
+  return g_stack_high_water;
+}
+#endif
+
 int verify_image(const pqfw::abi::PqcoreEngineApi& api, const pqfw::u8* image,
                  pqfw::u32 image_len, const pqfw::u8* public_key,
                  pqfw::u32 public_key_len, pqfw::u32 sku) {
@@ -264,14 +302,44 @@ extern "C" int pqfw_boot_main() {
   uart.write("PQFirmware M1: RV32IMAC on qemu-system-riscv32 virt\n");
   uart.write("uart0: 16550 @ 0x10000000, test finisher @ 0x00100000\n");
   const pqfw::uptr painted_from = paint_stack();
+#if defined(PQFW_STACK_MEASURE)
+  g_painted_from = painted_from;
+#endif
 
   const pqfw::abi::PqcoreEngineApi& engine = pqfw::bsp::rv32_engine_api();
+
+#if defined(PQFW_STACK_MEASURE)
+  // Standalone hash measurement: SHA3-256 is the hash bound into this image.
+  {
+    std::array<pqfw::u8, pqfw::kHashBytes> digest{};
+    pqfw::abi::PqcoreServiceOutput service{};
+    bool hash_ok = false;
+    measure_begin();
+    if (engine.module_sha3_256 != nullptr) {
+      hash_ok = engine.module_sha3_256(
+                    0U, pqfw::bsp::kRv32LmsSignedImage.data(), 64U,
+                    digest.data(), &service)
+                    .code == pqfw::abi::kPqcoreOk;
+    }
+    measure_end(uart, "SHA3-256 (64 B)");
+    if (!hash_ok) {
+      uart.write("stack op SHA3-256: FAIL\n");
+      return 1;
+    }
+  }
+#endif
 
   // RV32 secure boot: SHA3-256 payload hash + LMS signature. LMS verification
   // is hash-based and stays far below the normative 64 KiB stack. ML-DSA-65
   // is verified further below now that PQCore's stack reduction makes it fit.
   uart.write("secure boot: SHA3-256 + LMS (RV32 stack budget)\n");
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int lms_result = verify_lms_image(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "LMS verify");
+#endif
   if (lms_result != 0) {
     uart.write("secure boot: FAIL (LMS) error=");
     uart.write_hex(static_cast<pqfw::u32>(lms_result));
@@ -281,7 +349,13 @@ extern "C" int pqfw_boot_main() {
   uart.write("secure boot: PASS (SHA3-256 + LMS)\n");
 
   // The HSS multi-level path is bound too and verifies its own signed image.
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int hss_result = verify_hss_image(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "HSS verify");
+#endif
   if (hss_result != 0) {
     uart.write("secure boot: FAIL (HSS) error=");
     uart.write_hex(static_cast<pqfw::u32>(hss_result));
@@ -292,7 +366,13 @@ extern "C" int pqfw_boot_main() {
 
   // ML-DSA-65 on RV32. PQCore's stack reduction makes it fit; it remains the
   // larger-platform signature but is no longer unavailable here.
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int mldsa_result = verify_mldsa_image(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "ML-DSA-65 verify");
+#endif
   if (mldsa_result != 0) {
     uart.write("secure boot: FAIL (ML-DSA-65) error=");
     uart.write_hex(static_cast<pqfw::u32>(mldsa_result));
@@ -300,7 +380,13 @@ extern "C" int pqfw_boot_main() {
     return mldsa_result;
   }
   uart.write("secure boot: PASS (ML-DSA-65)\n");
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int mldsa_tampered = verify_tampered_mldsa_image(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "ML-DSA-65 verify (tampered)");
+#endif
   if (mldsa_tampered == 0) {
     uart.write("secure boot ML-DSA tamper check: FAIL (corrupt image accepted)\n");
     return 1;
@@ -308,7 +394,13 @@ extern "C" int pqfw_boot_main() {
   uart.write("secure boot ML-DSA tamper check: PASS (rejected)\n");
 
   // Negative: a corrupted payload never verifies.
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int tampered = verify_tampered_lms_image(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "LMS verify (tampered payload)");
+#endif
   if (tampered == 0) {
     uart.write("secure boot tamper check: FAIL (corrupt image accepted)\n");
     return 1;
@@ -316,7 +408,13 @@ extern "C" int pqfw_boot_main() {
   uart.write("secure boot tamper check: PASS (rejected)\n");
 
   // Negative: a corrupted signature is rejected by LMS, not accepted.
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int bad_signature = verify_bad_lms_signature(engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "LMS verify (bad signature)");
+#endif
   if (bad_signature == 0) {
     uart.write("secure boot signature check: FAIL (bad signature accepted)\n");
     return 1;
@@ -325,7 +423,13 @@ extern "C" int pqfw_boot_main() {
 
   // Fail-closed: an all-null engine table must refuse, never accept.
   const pqfw::abi::PqcoreEngineApi null_engine{};
+#if defined(PQFW_STACK_MEASURE)
+  measure_begin();
+#endif
   const int null_result = verify_lms_image(null_engine);
+#if defined(PQFW_STACK_MEASURE)
+  measure_end(uart, "LMS verify (null engine)");
+#endif
   if (null_result == 0) {
     uart.write("secure boot fail-closed: FAIL (null engine accepted)\n");
     return 1;
@@ -386,7 +490,11 @@ extern "C" int pqfw_boot_main() {
     uart.write("\n");
   }
   uart.write("stack high-water: ");
+#if defined(PQFW_STACK_MEASURE)
+  uart.write_hex(measure_finish());
+#else
   uart.write_hex(stack_used_bytes(painted_from));
+#endif
   uart.write(" of 65536 bytes\n");
   // The finisher write in _start powers qemu off immediately: make sure the
   // UART has actually shifted out everything before returning.
