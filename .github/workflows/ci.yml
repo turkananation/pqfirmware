@@ -75,8 +75,10 @@ jobs:
       - name: Install cross toolchains and QEMU
         run: |
           sudo apt-get update
+          # gcc-riscv64-unknown-elf ships both riscv64-unknown-elf-gcc and
+          # -g++; there is no separate g++-riscv64-unknown-elf package.
           sudo apt-get install -y \
-            gcc-riscv64-unknown-elf g++-riscv64-unknown-elf \
+            gcc-riscv64-unknown-elf \
             qemu-system-misc
           riscv64-unknown-elf-g++ --version
           qemu-system-riscv32 --version
@@ -84,9 +86,12 @@ jobs:
       - name: Install pinned Rust toolchain
         # No rust-toolchain.toml exists in this repository yet; the version is
         # the one pinned by docs/ROADMAP.md decision 7 (Rust 1.100.0).
+        # The RV64 image builds the shim for riscv64gc as a no_std staticlib
+        # (medany code model), so both targets are installed here.
         run: |
           rustup toolchain install 1.100.0 --profile minimal \
-            --target riscv32imac-unknown-none-elf
+            --target riscv32imac-unknown-none-elf \
+            --target riscv64gc-unknown-linux-gnu
           rustup default 1.100.0
           cargo --version
       - name: Clone PQCore sibling

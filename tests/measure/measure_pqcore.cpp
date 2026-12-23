@@ -245,9 +245,16 @@ bool bring_up_module() {
 // Buffers: static storage, so only the operation itself uses the stack.
 // ---------------------------------------------------------------------------
 
+// pqcore.h does not publish SLH-DSA-128f parameter sizes. These mirror
+// pqfw::abi::kPqcoreSlhdsa128f* (include/pqfw/abi/pqcore_ffi.hpp), which is
+// checked against pqcore.h by `make check-abi` when the C header defines them.
+constexpr std::size_t kSlhdsa128fPublicKeyBytes = 32;
+constexpr std::size_t kSlhdsa128fSecretKeyBytes = 64;
+constexpr std::size_t kSlhdsa128fSignatureBytes = 17088;
+
 constexpr std::size_t kMaxPublicKey = PQCORE_MLDSA87_PUBLIC_KEY_BYTES;      // 2592
 constexpr std::size_t kMaxSecretKey = PQCORE_MLDSA87_SECRET_KEY_BYTES;      // 4896
-constexpr std::size_t kMaxSignature = SLHDSA128F_SIGNATURE_BYTES;           // 17088
+constexpr std::size_t kMaxSignature = kSlhdsa128fSignatureBytes;           // 17088
 constexpr std::size_t kMaxEncapKey = PQCORE_MLKEM1024_ENCAPSULATION_KEY_BYTES;  // 1568
 constexpr std::size_t kMaxDecapKey = PQCORE_MLKEM1024_DECAPSULATION_KEY_BYTES;  // 3168
 constexpr std::size_t kMaxCiphertext = PQCORE_MLKEM1024_CIPHERTEXT_BYTES;   // 1568
@@ -738,8 +745,8 @@ void run_matrix() {
           &pqcore_mlkem1024_decaps);
 
   run_signature_algorithm(
-      "SLH-DSA", "SHA2-128f", SLHDSA128F_PUBLIC_KEY_BYTES,
-      SLHDSA128F_SECRET_KEY_BYTES, SLHDSA128F_SIGNATURE_BYTES,
+      "SLH-DSA", "SHA2-128f", kSlhdsa128fPublicKeyBytes,
+      kSlhdsa128fSecretKeyBytes, kSlhdsa128fSignatureBytes,
       "pqcore_slhdsa128f_keygen", "pqcore_slhdsa128f_sign",
       "pqcore_slhdsa128f_verify", &pqcore_slhdsa128f_keygen,
       &pqcore_slhdsa128f_sign, &pqcore_slhdsa128f_verify);

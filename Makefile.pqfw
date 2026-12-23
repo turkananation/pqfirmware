@@ -227,7 +227,7 @@ test: $(TEST_BINARY)
 pqcore-engine:
 	cd $(PQCORE_ROOT) && cargo build --release -p pqcore-ffi --locked
 
-$(PQCORE_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-engine
+$(PQCORE_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-engine | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(PQCORE_FLAGS) $(COMMON_FLAGS) \
 		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(PQCORE_LINK) -o $@
 
@@ -250,7 +250,7 @@ measure-pqcore: $(MEASURE_BINARY)
 pqcore-verilator-model:
 	$(MAKE) -C $(PQCORE_VERILATOR_DIR) run
 
-$(VERILATOR_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-verilator-model
+$(VERILATOR_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-verilator-model | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(VERILATOR_FLAGS) \
 		$(filter-out -fno-rtti,$(COMMON_FLAGS)) \
 		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(VERILATOR_LINK) -o $@
@@ -262,7 +262,7 @@ pqcore-accel-bridge:
 	cd $(PQCORE_ACCEL_DIR) && CARGO_TARGET_DIR=$(PQCORE_ROOT)/target \
 		cargo build --release --locked --offline
 
-$(ACCEL_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-accel-bridge
+$(ACCEL_TEST_BINARY): $(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(HEADERS) pqcore-accel-bridge | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TEST_CPPFLAGS) $(PQCORE_ACCEL_FLAGS) $(COMMON_FLAGS) \
 		$(LIB_SOURCES) $(BSP_SOURCES) $(TEST_SOURCES) $(PQCORE_ACCEL_LIB) \
 		-lpthread -ldl -lm -o $@
