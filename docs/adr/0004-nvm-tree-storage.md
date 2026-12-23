@@ -98,9 +98,10 @@ Negative:
 
 - Two slot writes per signature (2 KiB with the expanded record) plus two syncs,
   so NVM wear is two page programs per signature and the latency is NVM-bound.
-  With a 64-page shared, wear-leveled arena of ≥ 100k-cycle pages and per-key
-  quotas *(R2-1)*, the arithmetic lifetime is ≈ 3.2 million signatures
-  device-wide.
+  With `U = 3` and the two arena profiles - 256 pages constrained, 1,280 pages
+  extended - and ≥ 100k-cycle pages with per-key quotas, the arithmetic
+  lifetime is ≈ 8.53 million (constrained) or ≈ 42.67 million (extended)
+  signatures device-wide. The extended profile is 5 MiB of flash versus 1 MiB.
 - A reservation that is never signed still consumes an index; availability
   decreases with every crash.
 - The external node store is driven by the firmware HAL first *(R2-6)*, so the
@@ -148,8 +149,8 @@ Negative:
 ## Engineering resolutions (2026-12-23, owner may override)
 
 - Arena grows to **256 pages (1 MiB)** with `U = 3`; split boot 8, attestation 4, four signing keys 48 each, spare 52 (resolutions 2, 10). Per-key wear counters are SSE-owned (resolution 7).
-- **On-device signing is supported to `h = 20`; `h = 25` is verify-only** until an external node store and a wear budget are demonstrated (resolution 3), narrowing locked decision 3.
-- Attestation key is **`h = 10`** (resolution 1); at most **four OTP-floored stateful keys** per device with block sizes fitting 256 B each (resolution 9); one `otp_map` module owns OTP (resolution 8).
+- Two arena profiles: **constrained** 256 pages (`h ≤ 20` signing, `h = 25` verify-only) and **extended** 1,280 pages (all sets signing, 5 MiB of flash). Extended is recommended when h=25 signing is required.
+- Attestation key is **`h = 10`** (resolution 1); at most **seven OTP-floored stateful keys** per device with block sizes fitting 256 B each - 1,936 B with non-floor data; an eighth key would need a 2,192 B OTP window (hardware decision) - one `otp_map` module owns OTP (resolution 8).
 - Exhaustion keeps the terminal record for audit and erases key slots and secret material; verify-only retention is public material only (resolution 8).
 
 ## Proposed resolutions (needs owner sign-off)
@@ -158,7 +159,7 @@ Negative:
   four signing keys 48 each, 52 spare - resolution 2):
   `STATEFUL_TREE_STORAGE.md` §10.1. An `h=20` key needs 32 pages to exhaust
   its tree, so four fit the 192 assigned; an `h=25` key needs 1,007 pages and
-  is therefore verify-only (resolution 3).
+  has 1,024 in the extended profile.
 - Attestation-key journal quota: `h=10` is resolved and 4 arena pages are
   assigned; the formula is `ceil(2^h × 3 / 100,000)` pages:
   `STATEFUL_TREE_STORAGE.md` §10.5.

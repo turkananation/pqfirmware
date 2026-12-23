@@ -840,13 +840,13 @@ authenticated by the SoC, otherwise a fake SE can replay a lower counter.
 | ---: | --- | --- |
 | 1 | Attestation key `h = 10`, one page per 10,000 signatures of quota | K5 tree height is fixed; quota 4 pages |
 | 2 | Arena 256 pages; split boot 8, attestation 4, signing 48 × 4, spare 52 | The attestation quota fits |
-| 3 | On-device signing only to `h = 20`; `h = 25` verify-only | The key inventory's signing sets are bounded |
+| 3 | Constrained profile signs to `h = 20`; extended profile (1,280 pages) signs all sets | The key inventory can use every SP 800-208 set in the extended profile |
 | 4 | SE: SPI, HMAC mutual auth with an OTP symmetric key, not certificate-based; **owner sign-off required** (procurement) | §12.7 updated |
 | 5 | X25519 in the firmware transport layer, vetted audited implementation with CT evidence, outside the FIPS boundary; **owner sign-off required** for the exact implementation | §12.6 updated |
 | 6 | PUF `R`/`B` measured per device at provisioning, stored in OTP | §12.1 updated |
 | 7 | Wear counters in the SSE; firmware reads and reports | No firmware-owned quota counters |
 | 8 | One `otp_map` module owns OTP; PQFoundry provisions it; terminal exhausted record kept, secrets erased | §5.3 retention clarified |
-| 9 | At most four OTP-floored stateful keys; block sizes fit 256 B each; four keys + 144 B = 1,168 B | OTP budget bounded |
+| 9 | At most seven OTP-floored stateful keys; block sizes fit 256 B each; seven keys + 144 B = 1,936 B (an eighth needs a 2,192 B OTP window) | OTP budget bounded |
 | 10 | BDS charging `U = 3` | Wear arithmetic unchanged in total |
 
 Still needing owner sign-off: the secure-element part, the exact X25519

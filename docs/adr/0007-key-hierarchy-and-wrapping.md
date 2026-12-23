@@ -206,7 +206,7 @@ rehearsed before it is relied on.
 - Attestation key height is **`h = 10`** (resolution 1); it consumes the shared arena under an SSE-owned quota.
 - Secure-element default: SPI, HMAC mutual authentication with a device-unique symmetric OTP key, not certificate-based; the part is **owner sign-off required** (resolution 4).
 - X25519 lives in the firmware transport layer with its own CT evidence, outside the FIPS boundary; the exact implementation is **owner sign-off required** (resolution 5).
-- PUF `R`/`B` are measured per device at provisioning and stored in OTP (resolution 6); one `otp_map` module owns OTP (resolution 8); at most four OTP-floored stateful keys (resolution 9).
+- PUF `R`/`B` are measured per device at provisioning and stored in OTP (resolution 6); one `otp_map` module owns OTP (resolution 8); at most seven OTP-floored stateful keys - 1,936 B with non-floor data, an eighth needing a 2,192 B OTP window (resolution 9, follow-up).
 
 ## Proposed resolutions (needs owner sign-off)
 

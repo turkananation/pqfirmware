@@ -614,18 +614,21 @@ Full text: `KEY_MANAGEMENT.md` §12.3.
 
 Resolution 7: the **SSE owns the arena and the quota counters**; firmware only
 reads and reports them. The counters are exposed as `STS_WEAR_USED` and
-`STS_WEAR_QUOTA` for the selected key slot (0x0D8/0x0DC above). The arena is
-256 pages (1 MiB) with the split boot 8, attestation 4, four signing keys 48
-each, spare 52 (resolution 2). The quota arithmetic is in
-`STATEFUL_TREE_STORAGE.md` §10.1.
+`STS_WEAR_QUOTA` for the selected key slot (0x0D8/0x0DC above). Two arena
+profiles exist: **constrained** 256 pages (1 MiB) with split boot 8, attestation
+4, four signing keys 48 each, spare 52; and **extended** 1,280 pages (5 MiB) =
+the constrained base plus 1,024 pages for one h=25 key. The extended profile is
+recommended as the product default when h=25 signing is required. The quota
+arithmetic is in `STATEFUL_TREE_STORAGE.md` §10.1.
 
 ### 10.4 OTP budget at provisioning
 
 Provisioning computes `bits = ceil(2^h / block)` per key, refuses a key above
 256 B, and refuses the device if the sum with the 144-byte non-floor usage
-exceeds the 2,048-byte window. At most four OTP-floored stateful keys are
-allowed (boot, attestation, two signing - resolution 9), and one `otp_map`
-module owns the allocation (resolution 8). The values are written to
+exceeds the 2,048-byte window. At most seven OTP-floored stateful keys are
+allowed (follow-up, 2026-12-23; 1,936 B with non-floor data), and one `otp_map`
+module owns the allocation (resolution 8). An eighth key needs the OTP window
+grown to at least 2,192 B - a hardware decision. The values are written to
 `STS_FLOOR_BLOCK` and the provisioning record before any OTP burn. Worked
 example: `STATEFUL_TREE_STORAGE.md` §10.2.
 
@@ -635,14 +638,16 @@ example: `STATEFUL_TREE_STORAGE.md` §10.2.
 | ---: | --- | --- |
 | 1 | Attestation key `h = 10`, 1024 leaves, 32 KiB tree, one page per 10,000 signatures of quota | Attestation fits one on-chip tree; quota 4 pages |
 | 2 | Arena 256 pages (1 MiB); U=3; split boot 8, attestation 4, signing 48 × 4, spare 52 | The arena directory and wear counters are sized for 256 pages |
-| 3 | On-device signing only to `h = 20`; `h = 25` verify-only | The accelerator still verifies h=25; no h=25 signing state is committed |
+| 3 | Constrained profile: `h ≤ 20` signing, `h = 25` verify-only; extended profile (1,280 pages): all sets signing | The accelerator verifies h=25 either way; the extended profile commits h=25 signing state |
 | 4 | Secure element: SPI, mutual auth with a device-unique symmetric OTP key, HMAC challenge-response (not certificate-based); **owner sign-off required** (procurement) | §10.1 updated; the part is still unpurchased |
 | 5 | X25519 in the firmware transport layer, vetted audited implementation with its own CT evidence, outside the FIPS boundary; **owner sign-off required** for the exact implementation | The accelerator/HAL does not host X25519; no new PQCore primitive |
 | 6 | PUF `R`/`B` measured per device at provisioning and stored in OTP | The SE/PUF driver reads the parameters; no fixed default |
 | 7 | Wear counters in the SSE; firmware reads and reports | `STS_WEAR_USED`/`STS_WEAR_QUOTA` added at 0x0D8/0x0DC |
 | 8 | One `otp_map` module owns the OTP allocation; PQFoundry provisions it; terminal exhausted record kept for audit, secrets erased | §10.4 updated |
-| 9 | At most four OTP-floored stateful keys; block sizes chosen to fit 256 B each (e.g. 16,384 at h=25); four keys + 144 B in 1,168 B | §10.4 updated |
-| 10 | BDS charging `U = 3` for every quota calculation | The wear model is `25.6M / 3 = 8.53M` signatures |
+| 9 | At most seven OTP-floored stateful keys; block sizes chosen to fit 256 B each (e.g. 16,384 at h=25); seven keys + 144 B in 1,936 B | §10.4 updated |
+| 10 | BDS charging `U = 3` for every quota calculation | Constrained wear is `25.6M / 3 = 8.53M` signatures; extended `128M / 3 = 42.67M` |
+| F1 | Two arena profiles: constrained 256 pages, extended 1,280 pages (1,024 for one h=25 key + base) | Extended is 5 MiB of flash; constrained is 1 MiB. Extended recommended as product default when h=25 signing is required |
+| F2 | OTP floored-key cap raised to seven | 1,936 B of 2,048 B; an eighth key needs the OTP window at ≥ 2,192 B (hardware) |
 
 What still needs owner sign-off: the SE part (procurement), the exact X25519
 implementation, the PUF measurement procedure, and the custody operational

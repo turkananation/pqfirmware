@@ -131,7 +131,7 @@ Negative:
 ## Engineering resolutions (2026-12-23, owner may override)
 
 - Wear counters live in the SSE; `STS_WEAR_USED`/`STS_WEAR_QUOTA` are added at 0x0D8/0x0DC (resolution 7).
-- Arena is 256 pages with `U = 3` (resolutions 2, 10).
+- Two arena profiles: constrained 256 pages (1 MiB) and extended 1,280 pages (5 MiB), both with `U = 3` (resolutions 2, 10; follow-up).
 - Secure element default: SPI, mutual authentication by HMAC challenge-response with a device-unique symmetric OTP key - not certificate-based; **owner sign-off required** (procurement) (resolution 4).
 - X25519 is implemented in the firmware transport layer by a vetted audited implementation outside the FIPS boundary; the accelerator/HAL does not host it (resolution 5).
 
