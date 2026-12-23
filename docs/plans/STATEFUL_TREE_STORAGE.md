@@ -3,8 +3,9 @@
 Status: **design plan.** Host simulation only. No hardware has been tested, no
 power-loss campaign has run on silicon, and no FIPS 140-3, CC, EUCC or MISRA
 compliance is claimed. Everything marked *(measured)* was read from a source
-file or produced by a command in this session; everything marked *(proposal)*
-is a design choice of this document, not an existing fact.
+file or produced by a command in this session; everything marked *(locked)* is
+an owner decision recorded on 2026-12-23; everything marked *(proposal)* is a
+design choice of this document, not an existing fact.
 
 Citation conventions: `path:line` is a source line range; `path §N` is a
 document section; *(measured, this host)* is a command run in this session.
@@ -26,6 +27,32 @@ document section; *(measured, this host)* is a command run in this session.
 | `pqcore/docs/planning/LMS_XMSS.md` | State discipline, BDS memory, failure modes, commit points CP0-CP9 |
 | `pqforge_hal/register_schema.toml` | OTP/eFuse array location and size |
 
+## 0.1 Locked decisions (2026-12-23)
+
+The owner locked the decisions below. They are normative for this document:
+where a later section describes an older idea, the locked row wins.
+
+| # | Locked decision | Consequence in this design | Closes |
+| ---: | --- | --- | --- |
+| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | Floor is exact when the counter exists and never worse than OTP; counter lives in the always-on domain | Old §9 Q1 |
+| 2 | OTP block size is a per-parameter-set policy recorded in key metadata, not one global constant | Journal header carries `floor_block_log2`; `kFloorBlockSize` becomes a default, not the policy | Old §9 Q1 (block size) |
+| 3 | All SP 800-208 sets are supported for signing, which requires the external node store and BDS for `h = 20/25` | BDS + node store are mandatory, not optional; `h = 25` is supported, not "impractical" | Old §9 Q2 |
+| 4 | Node store uses both media by height: on-chip NVM for small trees, authenticated external NVM for large trees | One `INvm`-like interface with two backends and a height threshold | Old §9 Q3 |
+| 5 | BDS traversal default `k = 4` | Retained nodes `2^4-4-1 = 11`; active treehash instances `h-4`; state grows by `11n` over `k=0` | Old §9 Q4 |
+| 6 | Journal format is **v1** with the expanded layout (nothing has been released); no v2 and no migration tooling | Magic and version stay `JRNL`/1; the 384-byte layout is superseded in place; host fixtures are regenerated | Old §9 Q5 |
+| 7 | NVM: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, journal region ≥ 64 pages for wear leveling | Region map is page-based; wear budget is computed over 64 pages; the host model is too small | Old §9 Q6 |
+| 8 | Exhaustion: the device latches it, proposes a re-key, and only a ceremony approval allows further signing | Exhausted is a latched state with a REKEY opcode, not a silent wrap | Old §9 Q7 |
+| 9 | Root of trust: PUF-derived root with OTP helper data; OTP-stored root as fallback | Two root paths with an explicit priority | Old KEY_MANAGEMENT Q1 |
+| 10 | KEK KDF: HKDF-SHA-256 with explicit purpose labels | Every key derivation has a label | Old KEY_MANAGEMENT Q2 |
+| 11 | Vault geometry: one schema-generated geometry, 8 firmware slots of 64-byte wrapped keys mirrored by 8 hardware vault slots | The 8-vs-4 mismatch is gone; 64 B per slot | Old KEY_MANAGEMENT Q3 |
+| 12 | Attestation key: per-device key derived from the root and certified by the manufacturer chain | Attestation key is derived, not separately provisioned | Old KEY_MANAGEMENT Q4 |
+| 13 | Session keys: ephemeral per transport session, bound to the device root, discarded on close | No long-term session key | Old KEY_MANAGEMENT Q5 |
+| 14 | Key backup: quorum-wrapped backup in PQFoundry custody records (custodian quorum) | Custody, split knowledge and audit become requirements; see the SP 800-208 tension below | Old KEY_MANAGEMENT Q6 |
+| 15 | SSE register block approved, including SSE-owned journal DMA, BDS state and descriptor opcodes 0x0100-0x0130 | The SSE is the highest-value fault target; its FI countermeasures and access control are mandatory | HARDWARE_INTEGRATION §9 |
+
+Details that follow from the locked rows and are still implementation choices
+are marked *(proposal)* in place.
+
 ## 1. What is state, and what only looks like state
 
 PQCore states the distinction: "The irrecoverable state of a stateful HBS key is
@@ -35,10 +62,10 @@ same rule (`pqcore/crates/algos/pqcore-xmss/src/state.rs:1-10`).
 
 | Item | Irrecoverable? | Where it must live | Why |
 | --- | --- | --- | --- |
-| Leaf index / HSS index vector | **Yes** | OTP floor + authenticated NVM journal + hardware monotonic counter (target) | Reuse forges the key; restoring an old copy is the attack (`FIRMWARE_REQUIREMENTS.md` §3.1, `pqcore/.../reservation.rs:1-43`) |
+| Leaf index / HSS index vector | **Yes** | OTP floor + hardware monotonic counter + authenticated NVM journal | Reuse forges the key; restoring an old copy is the attack (`FIRMWARE_REQUIREMENTS.md` §3.1, `pqcore/.../reservation.rs:1-43`) |
 | Generation counter | Yes, for rollback detection | Same journal record | The loader takes the highest valid generation (`nvm_journal.cpp:278-291`) |
 | Authentication path | No (recomputable), but expensive | Journal slot or node store | Avoids `O(2^h)` work per signature (`pqcore/.../pqcore-lms/src/traversal.rs:1-8`) |
-| BDS / fractal traversal state | No, but expensive and index-dependent | Same authenticated region as the index | Must be updated atomically with the index (`LMS_XMSS.md` §5.2) |
+| BDS / fractal traversal state | No, but expensive and index-dependent | SSE-owned BDS state in the authenticated node store *(locked 15)* | Must be updated atomically with the index (`LMS_XMSS.md` §5.2) |
 | Static seeds (`SEED`, `S_XMSS`, `SK_PRF`), tree identifier `I` | **Yes** | CSP region / key vault, never NVM plaintext | Secret key material (`LMS_XMSS.md` §9.2) |
 | Public root, public seed | No | Anywhere | Public key material |
 | Journal MAC key | **Yes** | Key vault slot, device-bound | Integrity and device binding of the journal (`nvm_journal.hpp:18-24`) |
@@ -49,26 +76,29 @@ the index small, redundant and outside the tree store.
 
 ## 2. Storage tiers
 
-The tier model is fixed by `FIRMWARE_REQUIREMENTS.md` §3.2 (lines 125-133):
+The tier model is fixed by `FIRMWARE_REQUIREMENTS.md` §3.2 (lines 125-133) and
+updated by the locked decisions:
 
 | Tier | Contents | Lifetime | Implementation today |
 | --- | --- | --- | --- |
-| OTP/eFuse | device root key (or PUF helper), initial index floor, lifecycle, SVN | permanent | `hal::IOtp` (`i_otp.hpp:15-30`); `SimOtp` 512 words (`sim_otp.hpp:19`); 2048-byte OTP array in the reserved window (`register_schema.toml:364-371`) |
-| Secure NVM | authenticated journal (index, reserved, auth path, generation) | per signature | `hal::INvm` (`i_nvm.hpp:17-35`); `NvmJournal` (`nvm_journal.hpp:97-185`); `SimNvm` 8192 B (`sim_nvm.hpp:21`) |
+| OTP/eFuse | PUF helper data and OTP fallback root *(locked 9)*, initial index floor, lifecycle, SVN | permanent | `hal::IOtp` (`i_otp.hpp:15-30`); `SimOtp` 512 words (`sim_otp.hpp:19`); 2048-byte OTP array in the reserved window (`register_schema.toml:364-371`) |
+| Secure NVM | authenticated journal (index, reserved, auth path, generation, floor block) | per signature | `hal::INvm` (`i_nvm.hpp:17-35`); `NvmJournal` (`nvm_journal.hpp:97-185`); `SimNvm` 8192 B (`sim_nvm.hpp:21`) |
 | CSP SRAM | hot secret seeds, PRF keys, MAC key, DRBG state | per boot | 16 KiB `.csp_ram` linker region (`MEMORY_MAP.md:9-16`, `config.hpp:27-28`) |
-| External bulk NVM | full tree nodes for large heights | long-lived | **Not implemented.** `LmsStateStore`/`NvmJournal` only have the flat `INvm` interface |
-| ATE/host | provisioning records, public keys | manufacturing | PQFoundry ceremony (`pqfoundry/docs/architecture.md:44-56`) |
+| Bulk NVM (on-chip or external) | tree nodes, BDS state, cached child keys | long-lived | **Interface only today.** `LmsStateStore`/`NvmJournal` use the flat `INvm` interface; no external-NVM backend exists |
+| ATE/host | provisioning records, public keys, custody records *(locked 14)* | manufacturing | PQFoundry ceremony (`pqfoundry/docs/architecture.md:44-56`) |
 
 Measured host-model capacities that bound any layout today:
 
-- `SimNvm::kCapacity = 8192` bytes (`sim_nvm.hpp:21`). Two v1 journal slots are
-  768 B; the rest is available for a small node store or A/B metadata.
+- `SimNvm::kCapacity = 8192` bytes (`sim_nvm.hpp:21`), i.e. two 4 KiB pages.
+  The locked wear-leveling requirement (≥ 64 journal pages) is 32× larger than
+  the host model; see §5.7 and the new open question.
 - `SimOtp::kWords = 512` (`sim_otp.hpp:19`), i.e. 2048 bytes, identical to the
   schema's OTP region size (`register_schema.toml:364-371`).
-- The MMIO key vault in the host BSP holds **4 slots × 8 words** (32 bytes each)
-  (`bsp/sim_host/sim_mmio.hpp:43-44`), while `KeySlotTable` can hold
-  `kMaxKeySlots = 8` handles (`config.hpp:47`). The two counts disagree; see
-  `KEY_MANAGEMENT.md` §4.2.
+- Key vault geometry is now locked: one schema-generated geometry, 8 firmware
+  slots of 64-byte wrapped keys mirrored by 8 hardware vault slots
+  *(locked 11)*. The host model's old 4-slot × 32-byte array
+  (`bsp/sim_host/sim_mmio.hpp:43-44`) is a pre-lock model and must be regenerated
+  to match.
 
 ## 3. Size arithmetic
 
@@ -103,6 +133,7 @@ path is `h * n` (`FIRMWARE_REQUIREMENTS.md` §3.3, lines 135-139).
 The `n = 16` row in `FIRMWARE_REQUIREMENTS.md:144` (`XMSS-SHAKE_20 (n=16)`,
 16 MiB) is illustrative only: SP 800-208 approves `n = 32` and `n = 24`
 (`pqcore-xmss/src/params.rs:22-46`), so no `n = 16` parameter set is in scope.
+With locked decision 3 every approved `n=24/32` set is a signing target.
 
 ### 3.2.1 XMSS^MT
 
@@ -140,18 +171,18 @@ tree plus one cached signature per level.
 
 ### 3.4 Worked examples
 
-- **XMSS-SHA2_10_256 (h=10, n=32).** Full tree 32 KiB; one slot of the current
-  firmware journal (384 B) holds the auth path (320 B) plus 64 B of metadata,
-  MAC and CRC. The 32 KiB tree does not fit the 8 KiB host NVM, so the tree is
-  recomputed from the seed (2^10 leaves) rather than stored.
-- **XMSS-SHA2_16_256 (h=16).** Tree 2 MiB > 8 KiB host NVM. Auth path 512 B >
-  the 320-byte auth field of the current journal record
-  (`nvm_journal.hpp:101`). The journal must grow (proposed layout in §5.4).
-- **XMSS-SHA2_20_256 (h=20).** Tree 32 MiB; auth path 640 B. BDS + external
-  node store is the only workable strategy (§4).
-- **HSS 5×h=20.** Index vector 5 × 20 bits = 100 bits, which does not fit the
-  current `u32` journal index (`nvm_journal.hpp:127`, `172`). PQCore uses
-  `[u32; 8]` (`pqcore-lms/src/state.rs:219-220`).
+- **XMSS-SHA2_10_256 (h=10, n=32).** Full tree 32 KiB; one journal slot holds
+  the auth path (320 B) plus metadata, MAC and CRC. The 32 KiB tree does not fit
+  the 8 KiB host NVM, so the tree is recomputed from the seed (2^10 leaves)
+  rather than stored.
+- **XMSS-SHA2_16_256 (h=16).** Tree 2 MiB > host NVM. Auth path 512 B fits the
+  expanded 800-byte journal field (§5.5). Node store is external by height
+  *(locked 4)*.
+- **XMSS-SHA2_20_256 (h=20).** Tree 32 MiB; auth path 640 B. BDS `k=4` +
+  external node store *(locked 3-5)*.
+- **HSS 5×h=20.** Index vector 5 × 20 bits = 100 bits, held in the 8-word index
+  vector of the expanded journal (§5.5). PQCore uses `[u32; 8]`
+  (`pqcore-lms/src/state.rs:219-220`).
 
 ## 4. Traversal strategies and the per-parameter decision
 
@@ -169,9 +200,9 @@ What the code actually implements today:
 
 - PQCore LMS/XMSS materialize the **full tree** only for `h <= 10`
   (`pqcore-lms/src/lms.rs:19-27`, `MAX_CACHED_HEIGHT = 10`;
-  `pqcore-xmss/src/tree.rs:14`, `MAX_TREE_HEIGHT = 20` but
-  `MAX_CACHED_HEIGHT` gates the cache). The LMS cache is `2047 * MAX_N` bytes
-  (`lms.rs:30-33`), i.e. 65,504 B at `n = 32`.
+  `pqcore-xmss/src/tree.rs:229`, `MAX_CACHED_HEIGHT = 10`). The LMS cache is
+  `2047 * MAX_N` bytes (`lms.rs:30-33`, `MAX_N = 32` in `hash.rs:18`), i.e.
+  65,504 B at `n = 32`.
 - Above that height the auth path is recomputed deterministically from the seed
   (`pqcore-lms/src/traversal.rs:119-140`, `pqcore-xmss/src/traversal.rs:98-112`).
   The doc comment calls this "impractical" for LMS above 10
@@ -179,36 +210,43 @@ What the code actually implements today:
 - **BDS itself is not implemented.** `pqcore-xmss/src/` has no `bds.rs`; the
   plan lists it as future work (`LMS_XMSS.md:721-737`). The BDS layout and
   memory numbers in `LMS_XMSS.md` §5.2 are targets, not measurements.
-- The firmware side has no tree engine at all: `NvmJournal` stores at most a
-  320-byte auth path (`nvm_journal.hpp:101`) and `LmsStateStore` stores only a
-  16-byte index record (`state_store_lms.hpp:29`).
+- The firmware side has no tree engine: `NvmJournal` stores at most an
+  auth path (`nvm_journal.hpp:101`) and `LmsStateStore` stores only a 16-byte
+  index record (`state_store_lms.hpp:29`).
 
-### 4.1 Decision table (proposal)
+### 4.1 Decision table (locked parameter coverage, implementation proposal)
+
+Locked decisions 3-5 make every SP 800-208 set a signing target, fix `k=4`, and
+require both node-store media by height. The exact height split is *(proposal)*:
+on-chip NVM up to `h = 10` (a full tree is at most 32 KiB), external NVM from
+`h = 15` up.
 
 | Parameter class | Index storage | Auth path | Tree material | Rationale |
 | --- | --- | --- | --- | --- |
-| LMS/XMSS `h <= 10`, `n` 24/32 | Journal slot (u64 index) | In journal slot | Recompute full tree from seed; optional full-tree cache in NVM (≤ 32 KiB) | Auth path ≤ 320 B fits today's record; tree work 2^10 leaves is bounded |
-| `h = 15` | Journal slot | In journal slot (480 B) | BDS `k=2` + node store, or full tree in external NVM (1 MiB) | Auth path exceeds 320 B → journal v2; full tree no longer fits on-chip |
-| `h = 16` | Journal slot | Journal v2 (512 B) | BDS `k=2` + external node store (2 MiB if cached) | `FIRMWARE_REQUIREMENTS.md:167-168` |
-| `h = 20` | Journal + OTP block floor + monotonic counter | Journal v2 (640 B) | BDS `k=2` + external authenticated node store; never the full tree | 32 MiB per key; open product decision (`FIRMWARE_REQUIREMENTS.md:319-327`) |
-| `h = 25` | As `h = 20` | Journal v2 (800 B) | BDS + node store; tree 1 GiB is documented as impractical | `LMS_XMSS.md:981-982` |
-| XMSS^MT `d > 1` | Journal (u64) | Journal v2 (`h*n` ≤ 1,920 B) | One BDS per layer; fractal scheduler later | `LMS_XMSS.md` §5.3 |
-| HSS `L > 1` | Journal `u32[8]` + exhaustion flag | Journal v2 per level | Bottom tree BDS; upper trees full-cached; cached signed child keys mandatory | `pqcore-lms/src/state.rs:88-206`, `LMS_XMSS.md` §5.3 |
+| LMS/XMSS `h <= 10`, `n` 24/32 | Journal slot (u64 index) | In journal slot | On-chip NVM: full tree cache (≤ 32 KiB) or recompute from seed | Tree fits on-chip NVM; auth path ≤ 320 B |
+| `h = 15` | Journal slot | Journal (480 B) | BDS `k=4` + external node store | Full tree 1 MiB no longer fits the small on-chip budget |
+| `h = 16` | Journal slot | Journal (512 B) | BDS `k=4` + external node store | `FIRMWARE_REQUIREMENTS.md:167-168` |
+| `h = 20` | Journal + OTP floor + monotonic counter | Journal (640 B) | BDS `k=4` + external authenticated node store; never the full tree | 32 MiB per key; now supported *(locked 3)* |
+| `h = 25` | As `h = 20` | Journal (800 B) | BDS `k=4` + external node store | Supported *(locked 3)*, with the latency and space cost documented in §7 |
+| XMSS^MT `d > 1` | Journal (u64) | Journal (`h*n` ≤ 1,920 B) | One BDS per layer; fractal scheduler later | `LMS_XMSS.md` §5.3 |
+| HSS `L > 1` | Journal `u32[8]` + exhaustion flag | Journal per level | Bottom tree BDS; upper trees full-cached; cached signed child keys mandatory | `pqcore-lms/src/state.rs:88-206`, `LMS_XMSS.md` §5.3 |
 
-`k = 2` is a proposal: the PQCore plan leaves "What BDS `k` and traversal policy
-is the default for each parameter set after measurement?" open
-(`LMS_XMSS.md:1002-1003`). At `k=2` the retained-node count is
-`2^k - k - 1 = 1` and the active treehash instances are `h - k`
-(`LMS_XMSS.md:591-595`).
+At `k=4` the retained-node count is `2^4 - 4 - 1 = 11` and the active treehash
+instances are `h - 4` (`LMS_XMSS.md:591-595`). The state grows by `11n` (352 B
+at `n=32`) over `k=0`, while four fewer concurrent treehash instances are
+needed. The exact worst-case update bound must be taken from the BDS paper at
+implementation time, as the source itself says (`LMS_XMSS.md:591-595`).
 
 ## 5. On-disk layouts
 
 All layouts below are byte offsets from the start of the record. Integer
 encoding differs per layout and is stated.
 
-### 5.1 Implemented: firmware `NvmJournal` record v1 (384 bytes)
+### 5.1 Pre-lock implemented record (384 bytes, superseded)
 
-From `src/crypto/nvm_journal.cpp:14-23` and `:147-196`:
+From `src/crypto/nvm_journal.cpp:14-23` and `:147-196`. It is kept here only as
+the starting point; locked decision 6 replaces it with §5.5 under the same magic
+and version.
 
 | Offset | Size | Field | Encoding | Notes |
 | ---: | ---: | --- | --- | --- |
@@ -229,12 +267,8 @@ offset 6 as four bytes, then the generation is written at offset 8 as four
 bytes, so bytes 8-9 are overwritten. The reader at offset 6 therefore reads
 `flags | (generation << 16)` (`nvm_journal.cpp:118-124, 159-162`); only bits
 0-1 of the result are interpreted, so behaviour is correct, but the field is
-effectively `u16`. Recommendation: in v2 make flags an explicit `u16` at
-offset 6 and generation a `u64` at offset 8.
-
-Two slots = **768 bytes**. `kNoReservation = 0xFFFFFFFF`
-(`nvm_journal.hpp:105`), `kFloorBlockSize = 1024` (`:107`), `kMacBytes = 32`
-(`:102`), `kAuthPathBytes = 320` (`:101`).
+effectively `u16`. The expanded layout fixes this: flags is an explicit `u16`
+at offset 6 and generation a `u64` at offset 12.
 
 **Exhaustion finding:** `NvmJournal::reserve()` writes `leaf + 1U` with no
 overflow check (`nvm_journal.cpp:377-394`), and the reader accepts
@@ -242,8 +276,13 @@ overflow check (`nvm_journal.cpp:377-394`), and the reader accepts
 `leaf = 0xFFFFFFFF` the journal would wrap to index 0 and still validate.
 `LmsStateStore` does guard this (`state_store_lms.cpp:95-98`, `kOverflow`),
 and FR-STS-11 requires exhaustion before the last leaf
-(`FIRMWARE_REQUIREMENTS.md:87`). Recommendation: add the same guard to
-`NvmJournal` (and to the v2 index vector).
+(`FIRMWARE_REQUIREMENTS.md:87`). The expanded layout adds the exhaustion flag
+and locked decision 8 defines the response.
+
+Two pre-lock slots = 768 bytes. `kNoReservation = 0xFFFFFFFF`
+(`nvm_journal.hpp:105`), `kFloorBlockSize = 1024` (`:107`, now only a default
+per locked decision 2), `kMacBytes = 32` (`:102`), `kAuthPathBytes = 320`
+(`:101`).
 
 ### 5.2 Implemented: `LmsStateStore` record (16 bytes)
 
@@ -278,15 +317,16 @@ Both tags are HMAC-SHA-256 over everything before the tag
 compare-and-swap over a `StateStore` (`StateStore::advance(expected, next)`,
 `pqcore-types/src/traits.rs:129-143`), not two-slot.
 
-### 5.4 Implemented: OTP floor
+### 5.4 OTP floor (locked: OTP + counter, per-set block size)
 
 `NvmJournal` uses 32 OTP words starting at a caller-provided `otp_word_base`
-(`nvm_journal.hpp:109-111`). One bit per 1024 leaves
-(`nvm_journal.cpp:198-218`): 32 words = 1024 bits = 1024 blocks = 1,048,576
-leaves (the comment at `nvm_journal.cpp:201` says exactly this). The floor value
-is `(highest_burned_block + 1) * 1024`.
+(`nvm_journal.hpp:109-111`), one bit per block. The pre-lock code used one
+global `kFloorBlockSize = 1024` (`nvm_journal.cpp:198-218`): 32 words = 1024
+bits = 1024 blocks = 1,048,576 leaves. Locked decisions 1-2 keep OTP as a floor
+but make the block size per-parameter-set metadata (offset 11 of the journal
+header, §5.5), and add the hardware counter as the exact floor.
 
-Capacity limits of this scheme, derived from the schema and code:
+Capacity limits, derived from the schema and code:
 
 | Resource | Size | Leaves representable at 1024/bit |
 | --- | ---: | ---: |
@@ -294,32 +334,32 @@ Capacity limits of this scheme, derived from the schema and code:
 | Whole OTP window | 2048 B (512 words) | 16 Mi (h=24) if every word were floor |
 | One `h=25` tree | 2^25 leaves | Needs 32,768 bits = 4 KiB OTP, twice the window |
 
-So the 1024-leaf block is a **security parameter** that must be chosen per
-parameter set: at `h=25` it would have to be ≥ 2048 just to fit the OTP window,
-and the OTP also holds the lifecycle words (`device_lifecycle.hpp:50-52`), the
-SVN counter (`anti_rollback.hpp:27`) and the root. For HSS the leaves number up
-to 2^200 and a bit-per-block floor cannot represent them at all; the floor must
-become a coarse per-level certificate and exactness must come from the
-hardware monotonic counter.
+So a single global block size cannot serve every set: at `h=25` the block must
+be ≥ 2048 just to fit the OTP window, and the OTP also holds the PUF helper,
+lifecycle words (`device_lifecycle.hpp:50-52`), the SVN counter
+(`anti_rollback.hpp:27`) and the root. For HSS the leaves number up to 2^200 and
+a bit-per-block floor cannot represent them at all; the hardware counter is
+then the only exact floor and OTP is a coarse backstop. This is why the block
+size is metadata per key *(locked 2)*.
 
-### 5.5 Proposal: `NvmJournal` record v2 (1,024 bytes per slot)
+### 5.5 Locked: expanded `NvmJournal` record v1 (1,024 bytes per slot)
 
-The v1 record cannot hold an HSS index vector, an auth path above 320 B, an
-exhaustion flag or a per-key identifier. Proposed v2 keeps the two-slot,
-MAC-then-CRC discipline and the reserve-before-sign protocol, and adds only
-what the parameter table needs:
+Locked decision 6: since nothing has been released, the format is **redefined
+as v1** - same magic `JRNL`, same version 1 - with the expanded layout. There
+is no v2 and no migration tooling. The layout keeps the two-slot,
+MAC-then-CRC discipline and the reserve-before-sign protocol.
 
 | Offset | Size | Field | Encoding | Notes |
 | ---: | ---: | --- | --- | --- |
-| 0 | 4 | magic | LE u32 `"J2KL"` | new magic forces explicit migration |
-| 4 | 2 | version | LE u16 = 2 | v1 records are rejected, not misread |
+| 0 | 4 | magic | LE u32 `0x4A524E4C` ("JRNL") | unchanged |
+| 4 | 2 | version | LE u16 = 1 | unchanged |
 | 6 | 2 | flags | LE u16 | bit0 committed, bit1 reserved, bit2 exhausted |
 | 8 | 2 | params_id | LE u16 | 1 = LMS/HSS, 2 = XMSS |
 | 10 | 1 | levels | u8 | HSS levels, 1 for XMSS |
-| 11 | 1 | reserved | - | must be zero |
+| 11 | 1 | floor_block_log2 | u8 | OTP floor block = 2^value leaves; per-parameter-set metadata *(locked 2)* |
 | 12 | 8 | generation | LE u64 | strictly increasing |
-| 20 | 32 | index vector | 8 × LE u32 | XMSS uses `index[0]` as u64 halves; HSS lexicographic, level 0 most significant |
-| 52 | 8 | epoch | LE u64 | ceremony epoch, mirrors `ReservationSnapshot` (`reservation.rs:48-78`) |
+| 20 | 32 | index vector | 8 × LE u32 | XMSS: `index[0]` = low half, `index[1]` = high half of u64; HSS level `i` in `index[i]`, level 0 most significant |
+| 52 | 8 | epoch | LE u64 | ceremony epoch (`reservation.rs:48-78`) |
 | 60 | 2 | auth_length | LE u16 | ≤ 800 |
 | 62 | 2 | reserved | - | must be zero |
 | 64 | 800 | auth path | raw | `h*n`, zero-padded |
@@ -328,17 +368,19 @@ what the parameter table needs:
 | 900 | 124 | padding | 0x00 | 1,024-byte slot boundary |
 
 Two slots = 2 KiB per key. This matches the `FIRMWARE_REQUIREMENTS.md:186-189`
-estimate ("under 2 KiB") and the v2 index capacity needed by
+estimate ("under 2 KiB") and the index capacity needed by
 `pqcore-lms/src/state.rs:88-206`. The MAC key remains a `KeySlotTable` handle
 and the journal refuses to operate without an active slot
-(`nvm_journal.hpp:22-24`).
+(`nvm_journal.hpp:22-24`). Because the magic and version are unchanged and
+nothing was released, old host fixtures are regenerated; no migration code
+exists and none is needed *(locked 6)*.
 
-### 5.6 Proposal: external node store page
+### 5.6 Node store page (locked: 4 KiB page, both media by height)
 
 Authenticated page for BDS stacks, full small trees and cached child keys.
-4 KiB is chosen because it is the smallest common flash erase sector and
-matches the MMIO window granularity; the real device page size is **not
-specified in the source**.
+4 KiB is no longer a proposal: the NVM page size is locked to 4 KiB
+*(locked 7)*, and the node store uses on-chip NVM for small trees and
+authenticated external NVM for large trees *(locked 4)*.
 
 | Offset | Size | Field | Notes |
 | ---: | ---: | --- | --- |
@@ -359,56 +401,73 @@ specified in the source**.
 | 80 | 4,016 | node payload | `count * n` nodes, zero-padded |
 
 Read amplification: one node (`n` = 24 or 32 bytes) costs one 4 KiB page read,
-i.e. **128x-170x**. A 256-byte page would reduce that to 8x-10x; the choice
-belongs to the NVM owner. Writing a single updated auth-path node per signature
-would erase a whole sector each time, so the node store must be an append-only
-log with batch commit (write a page with `generation+1`, then update the journal
-pointer) and periodic compaction.
+i.e. **128x-170x**. The page size is now fixed, so this cost is accepted. The
+node store is an append-only log with batch commit (write a page with
+`generation+1`, then update the journal pointer) and periodic compaction;
+writing one updated auth-path node per signature must never erase a whole
+sector.
 
-### 5.7 Region map (proposal)
+Media split *(proposal implementing locked 4)*: `h <= 10` uses the on-chip NVM
+backend; `h >= 15` uses the external authenticated backend. Both implement the
+same page format and the same `INvm`-style read/write/erase/sync contract
+(`i_nvm.hpp:17-35`), so the traversal code does not branch on media.
 
-A single fixed partition keeps every offset compile-time constant, matching the
-no-heap, fixed-capacity style of the firmware (`config.hpp:44-59`):
+### 5.7 Region map (locked NVM properties, proposal layout)
 
-| Region | Offset | Size | Contents |
+Locked decision 7: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, and a
+journal region of at least 64 pages for wear leveling. The map below applies
+that to a device NVM; it is a production proposal, not the host model.
+
+| Region | Pages | Size | Contents |
 | --- | ---: | ---: | --- |
-| R0 | 0x0000 | 0x0400 | A/B update metadata (2 × 140 B) + boot state |
-| R1 | 0x0400 | 0x0800 | Journal key 0 (two 1,024-byte slots) |
-| R2 | 0x0C00 | 0x0800 | Journal key 1 |
-| R3 | 0x1400 | 0x0800 | Journal key 2 |
-| R4 | 0x1C00 | 0x0800 | Journal key 3 |
-| R5 | 0x2400 | 0x1C00 | Node store, key 0 (7 pages of 1 KiB or 1 page of 4 KiB + spare) |
+| Boot/A-B | 1 | 4 KiB | A/B metadata (2 × 140 B) + boot state |
+| Journal arena | 64 | 256 KiB | Wear-leveled log of the 8 keys' two slots (1 KiB each), with a per-key superblock pointer |
+| On-chip node store | 16 | 64 KiB | Small trees (`h <= 10`) and cached child keys |
+| External node store | - | device-dependent | Large trees (`h >= 15`); 8,192 pages (32 MiB) per `h=20` tree |
 
-This fits in `SimNvm`'s 8,192 bytes only for a subset: two v2 journal regions
-(2 × 2 KiB) plus a small node store fit; four keys and a node store do not.
-The production part needs external NVM, which is exactly the open decision at
-`FIRMWARE_REQUIREMENTS.md:319-327` item 3.
+The journal arena is interpreted as **one shared 64-page arena** for all keys. If
+the owner means 64 pages *per key*, the total is 2 MiB and the map grows eight
+times; that is recorded as a new open question. Wear arithmetic in §6.1 assumes
+the shared arena.
+
+This cannot fit `SimNvm`'s 8,192 bytes (two pages). The host model must be
+enlarged or wrapped by a page/wear decorator before the locked NVM properties
+can be tested; the current tests exercise policy on 8 KiB only.
 
 ## 6. Wear, atomicity and power-loss recovery
 
-### 6.1 Write amplification and wear
+### 6.1 Write amplification and wear (locked NVM properties)
 
 | Operation | NVM traffic today | OTP traffic today |
 | --- | ---: | --- |
-| `provision()` | 1 slot write (384 B) + read-back | up to 1 bit per 1024 leaves |
+| `provision()` | 1 slot write (384 B) + read-back | up to 1 bit per block |
 | `reserve()` | 1 slot write (384 B) + sync + read-back | 0 |
 | `commit()` | 1 slot write (384 B) + sync + read-back | `advance_floor` reads 32 words; burns bits when a block boundary is crossed |
 | `abort()` | 1 slot write (384 B) + read-back | 0 |
 
-So one signature costs **2 slot writes (768 B), 2 syncs, 2 read-backs and 32
-OTP word reads**, plus one OTP bit per 1024 signatures
-(`nvm_journal.cpp:254-333, 377-428`). If both slots share one flash sector, that
-is two erase/program cycles per signature. Endurance numbers are **not
-specified in the source**; signatures-until-wear-out is
-`endurance_cycles / 2` for that sector. The OTP floor bit rate is 1 bit per 1024
-signatures, so a 1,024-bit floor survives 1 Mi leaves by construction.
+One signature costs **2 slot writes, 2 syncs, 2 read-backs and 32 OTP word
+reads** (`nvm_journal.cpp:254-333, 377-428`), plus one OTP bit per block. With
+the locked NVM properties:
+
+- a write is one 4 KiB page program (the 1 KiB slot lives inside a page);
+- the journal arena has `W = 64` pages, each endurable for `E >= 100,000`
+  erases;
+- the log rotates, so total page programs until wear-out is `W * E = 6.4e6`;
+- at two programs per signature the arena lasts **≈ 3.2 million signatures**
+  (arithmetic from the locked numbers, not a measurement).
+
+Endurance is now specified; retention, program time and erase time are still
+**not specified in the source**. The OTP floor bit rate is one bit per block,
+so a 1,024-bit floor survives `1,024 * block` leaves.
 
 ### 6.2 Journal state machine (implemented)
 
 `nvm_journal.hpp:6-20` documents `Idle -> Reserved -> Committed`, with abort
 burning the reservation. The implementation makes "reserved" and "committed"
 the two flag states of a slot, and generation the tie-breaker
-(`nvm_journal.cpp:130-144, 278-291`).
+(`nvm_journal.cpp:130-144, 278-291`). The expanded v1 record adds the
+`exhausted` flag, which is latched and never cleared except by a re-key
+ceremony *(locked 8)*.
 
 ```text
         provision()
@@ -424,6 +483,9 @@ the two flag states of a slot, and generation the tie-breaker
 
   any crash: next initialize() takes the highest valid generation and,
   if it was a RESERVED record, commits it forward (burn) -- never reuses i.
+
+  last leaf reserved: EXHAUSTED latched -> no further reserve;
+  REKEY is proposed -> ceremony approval -> new epoch and key.
 ```
 
 ### 6.3 Power-loss recovery table
@@ -440,6 +502,8 @@ does:
 | after sign, before commit | burn `i`; recompute cache | same path; auth path from the reserved record is kept |
 | during commit | reject torn slot; previous committed + burned | best valid slot wins; torn other slot burns one more (`:307-330`) |
 | OTP floor ahead of journal | reject as rollback | `index_ < floor_` → `kRollback` (`:283-285`, `:248-250`) |
+| counter ahead of journal | burn forward | *(proposal)* same rule as the PQCore plan (`LMS_XMSS.md` §8.3) |
+| counter below journal | journal wins, report weakened rollback protection | *(proposal)* `LMS_XMSS.md` §8.3 |
 
 CP0-CP9 from the PQCore plan (`LMS_XMSS.md` §8.10, lines 1202-1222) map onto
 this as: CP0-CP2 = before reserve (retry), CP3-CP4 = torn reserve (burn),
@@ -456,11 +520,14 @@ After reset the journal can be in exactly one of:
 2. **Reservation pending** - newest record reserved: burn and continue.
 3. **Torn other slot** - newest committed, other slot not erased but invalid:
    burn one and rewrite.
-4. **Floor ahead** - OTP floor > journal index: refuse (`kRollback`); the key is
-   unusable without operator action.
+4. **Floor ahead** - OTP/counter floor > journal index: refuse (`kRollback`);
+   the key is unusable without operator action.
 5. **Blank** - both slots erased: requires `provision()`.
-6. **Lost** - both invalid but not erased: `kNotInitialized`; KeySlot stays
+6. **Lost** - both invalid but not erased: `kNotInitialized`; the KeySlot stays
    usable but the key must be retired by policy.
+7. **Exhausted** - the index space is used up: the record is latched, no
+   signature is possible, and the device proposes a re-key. Signing resumes
+   only after the ceremony approves a new key and epoch *(locked 8)*.
 
 ## 7. Read/write amplification and latency budgets
 
@@ -472,6 +539,9 @@ After reset the journal can be in exactly one of:
 | `reserve()` | 0 (state in RAM) + read-back 384 B | 384 B | 1 | 0 | 0 |
 | `commit()` | read-back 384 B | 384 B | 1 | 32 words | 0-1 bit |
 | `abort()` | read-back 384 B | 384 B | 1 | 0 | 0 |
+
+With the expanded 1 KiB record every count doubles in bytes: 2 KiB written and
+2 KiB read per signature, still two page programs in the wear-leveled arena.
 
 ### 7.2 Hash work (arithmetic, not measured)
 
@@ -493,26 +563,28 @@ signature (`LMS_XMSS.md` §5.2), i.e. ~1,071 hashes plus scheduling.
 
 | Operation | Target | Basis |
 | --- | --- | --- |
-| `reserve` + `commit` on NVM | ≤ 2 ms | 768 B write + 768 B read + 2 syncs at an assumed 1 MB/s effective NVM |
+| `reserve` + `commit` on NVM | ≤ 2 ms | 2 KiB write + 2 KiB read + 2 syncs at an assumed 1 MB/s effective NVM |
 | OTP floor read (32 words) | ≤ 100 µs | 32 synchronous OTP reads at an assumed 3 µs each |
 | One signature at h=10 with cached tree | ≤ 10 ms | one leaf (~1,000-8,700 hashes) + journal |
-| One signature at h=20 with BDS warm | ≤ 50 ms | one leaf + BDS scheduling |
+| One signature at h=20 with BDS warm | ≤ 50 ms | one leaf + BDS scheduling (`k=4`) |
 | First signature at h=20 (cold) | ≤ 60 s | initial tree 1.1e9 hashes at 48 MHz |
+| First signature at h=25 (cold) | ≤ 30 min | 32× the h=20 tree, arithmetic only |
 | Key provisioning (PQFoundry) | minutes | key generation + ceremony |
 
 Every number in the `Target` column is a proposal derived from the stated
-assumption; none is measured.
+assumption; none is measured. The `h=25` support locked by decision 3 is a
+correctness commitment, not a low-latency one.
 
 ## 8. What must be in hardware versus firmware
 
 | Function | Where | Why | Source |
 | --- | --- | --- | --- |
-| Monotonic floor (exact) | **Hardware** counter in a separate security domain | Software cannot resist rollback of its own storage | `FIRMWARE_REQUIREMENTS.md:214-229`, `LMS_XMSS.md` §8.3-8.4 |
-| OTP block floor | Hardware OTP + firmware policy | OTP is one-way hardware; policy is firmware | `nvm_journal.cpp:198-252` |
+| Monotonic floor (exact) | **Hardware** counter in the AON domain, never cleared by zeroize reset *(locked 1)* | Software cannot resist rollback of its own storage | `FIRMWARE_REQUIREMENTS.md:214-229`, `LMS_XMSS.md` §8.3-8.4 |
+| OTP block floor | Hardware OTP + firmware policy; block size in key metadata *(locked 2)* | OTP is one-way hardware; policy is firmware | `nvm_journal.cpp:198-252` |
 | Index comparator | Hardware, redundant + FI-guarded | A single fault on a compare can sign a stale leaf | `FIRMWARE_REQUIREMENTS.md:251-255`, `journal_handoff.cpp:28-78` |
-| Key slots and zeroize | Hardware vault + firmware table | Secrets must not cross into general RAM | `key_slot_table.hpp:4-8`, `register_schema.toml:265-295` |
+| Key slots and zeroize | Hardware vault (8 × 64 B) + firmware table *(locked 11)* | Secrets must not cross into general RAM | `key_slot_table.hpp:4-8`, `register_schema.toml:265-295` |
 | Journal MAC | Hardware HMAC engine | Key never leaves the vault | `nvm_journal.hpp:38-55` |
-| Auth-path cache | Hardware SRAM | Fast, zeroized on tamper | `FIRMWARE_REQUIREMENTS.md:241-247` |
+| Auth-path cache and BDS state | Hardware SRAM, SSE-owned *(locked 15)* | Fast, zeroized on tamper | `FIRMWARE_REQUIREMENTS.md:241-247` |
 | Journal record encode/decode and recovery policy | Firmware | Policy, testable in host sim | `nvm_journal.cpp` |
 | HSS index vector and per-level exhaustion | Firmware (hardware mirrors the floor) | 256-bit carry logic | `pqcore-lms/src/state.rs:88-206` |
 | Traversal scheduling (BDS/fractal) | Firmware, hash batches to accelerator | Index-dependent scheduling | `LMS_XMSS.md` §5.2-5.3 |
@@ -521,22 +593,33 @@ assumption; none is measured.
 
 ## 9. Open questions for the owner
 
-1. **Floor mechanism.** Hardware monotonic counter (best), OTP block floor
-   (current), or both? If OTP only, what block size per parameter set? The
-   requirement explicitly leaves this open (`FIRMWARE_REQUIREMENTS.md:319-327`
-   item 1).
-2. **Supported parameter sets.** Which of the 20 LMS trees, 12 XMSS and 32
-   XMSS^MT sets are product-supported? `h=20` and `h=25` need external NVM or
-   BDS and are the ones that need a product decision (`:319-327` item 2).
-3. **Node store location.** On-chip NVM or external flash? External flash adds
-   a bus driver and a DMA path that do not exist today (`:319-327` item 3).
-4. **BDS `k` default per set** - open in PQCore too (`LMS_XMSS.md:1002-1003`).
-5. **Journal v2 migration.** The proposed v2 magic means v1 records must be
-   migrated or refused. Which is the provisioning policy?
-6. **NVM endurance and page size.** Not specified anywhere in the source;
-   needed before wear and write-amplification budgets can be closed.
-7. **Exhaustion policy.** Terminal state with no recovery, or a re-key
-   ceremony? FR-STS-11 requires a terminal state but not what it does.
+Resolved by the 2026-12-23 lock: floor mechanism and block size (Q1), supported
+parameter sets (Q2), node-store media (Q3), BDS `k` (Q4), journal version and
+migration (Q5), NVM endurance and page size (Q6), exhaustion policy (Q7). The
+root, KDF, vault, attestation, session and backup questions are resolved in
+`KEY_MANAGEMENT.md`.
+
+New questions created by the locked decisions:
+
+1. **Journal arena sharing.** Is the ≥ 64-page wear-leveling arena shared by all
+   keys (this document's assumption, 256 KiB) or per key (2 MiB)? The size and
+   the wear arithmetic differ eightfold.
+2. **Host NVM model.** `SimNvm` is 8 KiB and byte-addressable; the locked NVM is
+   4 KiB pages, atomic writes and ≥ 64 pages of journal. Should the host model
+   grow, or should a page/wear decorator be added for tests?
+3. **OTP budget per parameter set.** With block sizes recorded per key, how
+   many OTP bits may each key consume, given the shared 32-word floor window
+   and the PUF helper/lifecycle/root words?
+4. **Re-key ceremony ownership.** Who authorizes a re-key, where is the new key
+   provisioned, and is the exhausted key retained for verification only?
+5. **External node-store controller.** Which bus (SPI/QSPI/other) and who owns
+   the driver - the firmware HAL or the SSE DMA engine?
+6. **Attestation-key algorithm.** If the per-device attestation key
+   *(locked 12)* is a stateful LMS/XMSS key, its index must be journaled; a
+   stateless algorithm would avoid that. Which is intended?
+7. **SSE attack surface.** Approving the whole block *(locked 15)* makes the
+   SSE the highest-value fault target; what FI evaluation level is required
+   before it holds production keys?
 
 ## 10. Non-claims
 
@@ -544,4 +627,5 @@ No hardware has been tested. No power-loss campaign has run on a real device.
 No constant-time property is claimed for firmware traversal (PQCore owns the CT
 evidence). No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The BDS
 memory figures are targets from the PQCore plan, not measurements, and BDS is
-not implemented in either repository today.
+not implemented in either repository today. The wear-lifetime figure is
+arithmetic over the locked endurance and page count, not a measurement.

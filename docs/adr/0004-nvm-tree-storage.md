@@ -2,9 +2,23 @@
 
 ## Status
 
-Proposed. Supersedes nothing. Extends the storage design in
+Accepted by the owner on 2026-12-23 (locked decisions 2-8). Implementation
+pending. Supersedes nothing. Extends the storage design in
 `docs/FIRMWARE_REQUIREMENTS.md` §3 and the implemented `NvmJournal`.
 No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
+
+## Locked decisions (2026-12-23)
+
+| Locked decision | Consequence for this ADR |
+| --- | --- |
+| OTP floor AND hardware counter, max (1) | The index authority is the journal plus the max floor; the counter survives zeroize resets |
+| OTP block size per parameter set in key metadata (2) | Journal header byte 11 `floor_block_log2` |
+| All SP 800-208 sets supported (3) | BDS and the external node store are mandatory, including `h=25` |
+| Node store both media by height (4) | On-chip NVM for small trees, external authenticated NVM for large |
+| BDS `k = 4` (5) | Retained nodes 11, active treehash instances `h-4` |
+| Journal is v1 with the expanded layout; no v2, no migration (6) | Magic `JRNL` and version 1 stay; the 384-byte layout is superseded |
+| NVM 4 KiB pages, ≥ 100k cycles, atomic writes, ≥ 64 journal pages (7) | Wear-leveled page arena; the wear figure is arithmetic over those numbers |
+| Exhaustion: latch, propose re-key, ceremony approves (8) | The exhaustion flag is sticky; REKEY is a ceremony-gated command |
 
 ## Context
 
@@ -33,19 +47,23 @@ floor, a move-only `ReservationToken` and torn-write recovery
 1. Keep a **two-slot authenticated journal** as the authority for the index,
    generation and the current authentication path, with reserve-before-sign
    (durable write before the signature is computed).
-2. Extend the record to **v2** with an 8-word index vector, exhaustion flag,
-   epoch, 800-byte auth path and a device-bound HMAC-SHA-256 tag
-   (`docs/plans/STATEFUL_TREE_STORAGE.md` §5.5).
+2. **Redefine record v1 in place** with an 8-word index vector, exhaustion
+   flag, epoch, 800-byte auth path, per-key floor block and a device-bound
+   HMAC-SHA-256 tag (`docs/plans/STATEFUL_TREE_STORAGE.md` §5.5). There is no
+   v2 and no migration tooling, because nothing was released *(locked 6)*.
 3. Store tree material in a **separate authenticated node store** with its own
-   generation counter, append-only pages and batch commit
-   (`STATEFUL_TREE_STORAGE.md` §5.6), not in the journal slots.
+   generation counter, append-only 4 KiB pages and batch commit
+   (`STATEFUL_TREE_STORAGE.md` §5.6), not in the journal slots. Use on-chip NVM
+   for small trees and external authenticated NVM for large trees *(locked 4)*.
 4. Use a **full-tree cache only for `h <= 10`** (32 KiB at `n=32`, which is what
    PQCore already materializes: `pqcore-lms/src/lms.rs:19-33`). Use BDS with
-   `k=2` plus the node store for `h >= 15` (`STATEFUL_TREE_STORAGE.md` §4).
+   `k=4` plus the node store for `h >= 15` *(locked 3, 5)*.
 5. Recover conservatively: every reservation that may have been signed is
    **burned**, never reused (`nvm_journal.cpp:294-330`).
-6. Add the missing exhaustion guard before the last leaf, matching
-   `LmsStateStore` (`state_store_lms.cpp:95-98`) and FR-STS-11.
+6. On exhaustion, **latch and stop signing**. The device proposes a re-key, and
+   only a ceremony approval provisions a new key and epoch *(locked 8)*. The
+   pre-lock wrap bug (`nvm_journal.cpp:377-394`) must be fixed with an explicit
+   guard matching `LmsStateStore` (`state_store_lms.cpp:95-98`).
 
 ## Consequences
 
@@ -63,12 +81,18 @@ Positive:
 
 Negative:
 
-- Two slot writes per signature (768 B today, 2 KiB at v2) plus two syncs, so
-  NVM wear is two cycles per signature and the latency is NVM-bound.
+- Two slot writes per signature (2 KiB with the expanded record) plus two syncs,
+  so NVM wear is two page programs per signature and the latency is NVM-bound.
+  With a 64-page wear-leveled arena of ≥ 100k-cycle pages, the arithmetic
+  lifetime is ≈ 3.2 million signatures.
 - A reservation that is never signed still consumes an index; availability
   decreases with every crash.
-- External node store needs a DMA path and a compaction policy that do not
-  exist today.
+- The external node store needs a DMA path, a bus controller and a compaction
+  policy that do not exist today.
+- Supporting `h=25` is a correctness commitment with a very high cold-start
+  cost (minutes of tree hashing), not a low-latency feature.
+- The re-key path is now a ceremony dependency: an exhausted device without a
+  ceremony authority cannot sign again.
 
 ## Alternatives considered and rejected
 
@@ -78,22 +102,27 @@ Negative:
    durability. The firmware's two physical slots give a fallback when one slot is
    torn without assuming the store is atomic. PQCore's design remains valid on a
    filesystem with atomic rename.
-2. **Always keep the full tree.** Rejected: 32 MiB at `h=20` and 1 GiB at
-   `h=25` per key exceed all on-chip memory and the 8 KiB host NVM
-   (`bsp/sim_host/sim_nvm.hpp:21`).
-3. **Always recompute from the seed.** Rejected for `h >= 15`: it is `O(2^h)`
+2. **A separate v2 record with migration.** Rejected by locked decision 6:
+   nothing was released, so a new version would add migration code and a
+   compatibility matrix for no user benefit.
+3. **Always keep the full tree.** Rejected: 32 MiB at `h=20` and 1 GiB at
+   `h=25` per key exceed all on-chip memory (`bsp/sim_host/sim_nvm.hpp:21`).
+4. **Always recompute from the seed.** Rejected for `h >= 15`: it is `O(2^h)`
    hashes per signature; the PQCore traversal itself calls heights above 10
    "impractical" for LMS (`pqcore-lms/src/traversal.rs:6-8`).
-4. **Store the whole tree in OTP.** Rejected: OTP is one-way and only 2048 bytes
+5. **Store the whole tree in OTP.** Rejected: OTP is one-way and only 2048 bytes
    (`register_schema.toml:364-371`); it cannot hold even an `h=10` tree, and it
    could never be updated.
-5. **Put the node store in the MMIO shared-I/O window.** Rejected: shared I/O
+6. **Put the node store in the MMIO shared-I/O window.** Rejected: shared I/O
    is explicitly not for secrets (`register_schema.toml:56-60`), and cached
    nodes are derived from secret seeds (`LMS_XMSS.md:1288-1292`).
-6. **Trust the NVM's own atomicity.** Rejected: `INvm` says writes are expected
-  to be atomic but the state store still verifies every record by read-back
-  because a torn write must be detected, not assumed away
-  (`include/pqfw/hal/i_nvm.hpp:4-8`).
+7. **Trust the NVM's own atomicity.** Rejected: `INvm` says writes are expected
+   to be atomic but the state store still verifies every record by read-back
+   because a torn write must be detected, not assumed away
+   (`include/pqfw/hal/i_nvm.hpp:4-8`).
+8. **OTP-only floor for large trees/HSS.** Rejected by locked decision 1 and by
+   arithmetic: an `h=25` tree needs 4 KiB of OTP at 1024 leaves/bit, twice the
+   window, and an HSS index space of up to 2^200 cannot be represented by bits.
 
 ## References
 

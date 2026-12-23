@@ -2,9 +2,19 @@
 
 ## Status
 
-Proposed. The OTP block floor is already implemented; the hardware monotonic
-counter is the proposed target. No hardware has been tested; no FIPS, CC, EUCC
-or MISRA compliance is claimed.
+Accepted by the owner on 2026-12-23 (locked decision 1). The OTP block floor is
+already implemented; the hardware monotonic counter is the accepted target.
+No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
+
+## Locked decisions (2026-12-23)
+
+| Locked decision | Consequence |
+| --- | --- |
+| OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | `effective = max(counter, otp_floor, journal_index)`; the counter lives in the always-on domain and only a power-on reset reloads it |
+| OTP block size is per-parameter-set metadata | The block is stored per key in the journal header, not as a global constant |
+
+This closes the old open question "exact floor mechanism: discrete monotonic
+counter vs OTP block floor and its window size".
 
 ## Context
 
@@ -28,56 +38,63 @@ invariant 5" (`pqcore/crates/core/pqcore-abi/src/reservation.rs:40-43`).
 
 ## Decision
 
-1. **OTP block floor stays** as the always-present anchor (works with no extra
-   hardware, one-way by physics).
-2. **A hardware monotonic counter is the target floor** for exactness: it
-   advances per reservation and lives in a separate security domain
-   (always-on domain; see `docs/plans/HARDWARE_INTEGRATION.md` §6).
-3. **Effective floor = max(hardware counter, OTP floor, journal index).** The
-   journal may be ahead of both; neither may be behind the journal's durable
-   value without a rollback error.
-4. **The block size is a declared security parameter**, chosen per parameter
-   set and documented, never defaulted. At `h=25` a 1024-leaf block would need
-   4 KiB of OTP, twice the available window, so the block must be at least
-   2048 leaves; for HSS (up to 2^200 leaves) a block floor cannot represent the
-   space at all and exactness must come from the counter.
-5. **A zeroize reset must not clear the counter**; only a power-on reset may
-   reload it from non-volatile storage.
+1. **Both floors are used:** the OTP block floor and a hardware monotonic
+   counter. The effective floor is their maximum (and never below the journal's
+   durable index).
+2. **The OTP block size is per-parameter-set policy recorded in key metadata**
+   (journal header byte 11, `floor_block_log2`), not one global constant. The
+   existing `kFloorBlockSize = 1024` becomes only a default.
+3. **The hardware counter is exact:** it advances per reservation and lives in
+   a separate security domain (the always-on domain).
+4. **The AON counter is never cleared by a zeroize reset.** Only a power-on
+   reset may reload it from non-volatile storage; a zeroize reset clears keys,
+   not the floor.
+5. **Recovery is forward-only:** a counter ahead of the journal burns indices
+   forward; a counter behind the journal lets the journal win and the weakened
+   rollback protection is reported; a floor above both is `kRollback`.
 
 ## Consequences
 
 Positive:
 
-- Rollback resistance exists today with only OTP, and improves to exactness
-  when a counter exists.
+- Rollback resistance exists even if one floor fails: OTP is one-way by
+  physics, and the counter is exact when present.
 - The floor is independent of the journal MAC key, so losing the key does not
   lose rollback protection (it loses availability instead).
 - Conservative OTP reads (any burned bit counts) make a torn burn fail safe
   (`LMS_XMSS.md` §8.3).
+- Per-set block sizes let small trees use fine blocks and large trees fit the
+  2048-byte OTP window.
 
 Negative:
 
-- With OTP only, a rollback can reuse at most `block_size` leaves; the window
-  is a real security parameter.
-- OTP wear: one bit per block, so `leaves/block` signatures per bit.
-- The counter adds a separate always-on domain, its own backup/retention, and
-  a synchronizer into the core clock domain.
-- Counter and journal can disagree after a crash; the recovery must always
-  burn forward, which costs availability.
+- Two floor mechanisms to provision, test and recover, and they can disagree
+  after a crash.
+- OTP wear: one bit per block, so `block` signatures per bit.
+- The counter adds an always-on domain, a retention/backup source, and a
+  synchronizer into the core clock domain.
+- The block-size metadata must be authenticated with the record or an attacker
+  could lower it; it sits inside the MAC-covered header.
+- If the counter and the journal are rolled back together, reuse is possible
+  unless the counter is in a separate domain (`LMS_XMSS.md` §8.3).
 
 ## Alternatives considered and rejected
 
 1. **Journal only (MAC + generation).** Rejected: an attacker who restores both
    slot and MAC replays an old index; integrity is not rollback resistance
    (`LMS_XMSS.md` §8.3, line 1093).
-2. **RAM counter.** Rejected: lost on reset, so it protects nothing.
-3. **Plain NVM counter.** Rejected: same rollback domain as the journal; the
+2. **OTP only.** Rejected as the sole floor by locked decision 1: the OTP
+   window cannot represent `h=25` at a fine block and cannot represent HSS at
+   all; the window is a security parameter.
+3. **Hardware counter only.** Rejected as the sole floor: it does not exist on
+   any current platform in this repository, and OTP is the backstop that works
+   today.
+4. **RAM counter.** Rejected: lost on reset, so it protects nothing.
+5. **Plain NVM counter.** Rejected: same rollback domain as the journal; the
    requirement says "Never" (`FIRMWARE_REQUIREMENTS.md:226`).
-4. **One OTP bit per signature.** Rejected for general use: at `h=20` it needs
+6. **One OTP bit per signature.** Rejected for general use: at `h=20` it needs
    128 KiB of OTP; it is only viable for very small trees.
-5. **A counter inside the same flash/secure NVM as the journal.** Rejected for
-   the same reason as the plain NVM counter: a whole-device restore resets both.
-6. **Trusting the NVM's wear-levelling or a filesystem snapshot guard.**
+7. **Trusting the NVM's wear-levelling or a filesystem snapshot guard.**
    Rejected: both are software on the same storage, and the attacker model
    includes restoring storage.
 

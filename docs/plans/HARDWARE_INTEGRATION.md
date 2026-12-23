@@ -28,6 +28,27 @@ Citation conventions: `path:line` source range, `path §N` document section,
 | `pqcore/crates/platform/pqcore-hw-backend/` | PQCore's `KernelAccelerator` and per-algorithm traits |
 | `pqverify/docs/pqtrace.md` | PQVerify trace contract |
 
+## 0.1 Locked decisions (2026-12-23)
+
+The owner approved the hardware-relevant decisions below. They are normative:
+later sections describe how the design implements them.
+
+| # | Locked decision | Consequence for this plan | Closes |
+| ---: | --- | --- | --- |
+| 1 | OTP block floor **and** hardware monotonic counter; effective floor = max; the AON counter is never cleared by a zeroize reset | `STS_FLOOR` reports the max; the counter domain is always-on and only a power-on reset reloads it | §9 item 4 |
+| 2 | OTP block size is per-parameter-set metadata | New `STS_FLOOR_BLOCK` register (0x0D0) and `floor_block_log2` in the journal header | - |
+| 3 | All SP 800-208 sets are supported for signing | Node-store DMA and BDS are mandatory; `h=25` is a supported (slow) path | - |
+| 4 | Node store uses both media by height | `STS_NODE_MEDIA` bit (on-chip / external) plus `STS_NODE_ADDR/LEN` | `STATEFUL_TREE_STORAGE.md` §9 Q3 |
+| 5 | BDS `k = 4` default | `STS_PARAMS` field value 4; retained nodes 11 | §9 item 5 |
+| 6 | Journal format is v1 with the expanded layout; no v2 and no migration | `STS_JOURNAL_LEN` still 2048 for two 1 KiB slots; no migration state machine | - |
+| 7 | NVM: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, journal region ≥ 64 pages | Journal DMA works in 4 KiB page units; wear-leveling directory is part of the SSE (or its NVM driver) | - |
+| 8 | Exhaustion: latch, propose re-key, ceremony approves before further signing | `STS_STATUS.EXHAUSTED` is sticky; `STS_COMMAND` opcode 9 REKEY; `STS_ERROR` reports `EXHAUSTED` | - |
+| 9-14 | Root PUF-first with OTP fallback, HKDF-SHA-256 KEK labels, 8 × 64-byte vault slots, derived attestation key, ephemeral session keys, quorum-wrapped custody backup | Key vault geometry and slot binding change; see `KEY_MANAGEMENT.md` §0.1 | KEY_MANAGEMENT §11 Q1-Q6 |
+| 15 | The whole SSE register block is approved, including SSE-owned journal DMA, BDS state and opcodes 0x0100-0x0130 | The SSE is the highest-value fault target; FI countermeasures and access control are mandatory, not optional | §9 items 1, 2, 3, 6 |
+
+Consequences that need owner attention are listed in §9.1.
+
+
 ## 1. The present hardware surface (measured)
 
 ### 1.1 The MMIO window
@@ -137,20 +158,20 @@ sketched in `FIRMWARE_REQUIREMENTS.md:231-255`:
   +-------------------+<---> tamper / FI guards
 ```
 
-### 2.2 Responsibilities (proposal, grounded in the requirements)
+### 2.2 Responsibilities (locked and proposed)
 
 | Function | Requirement source | Hardware or firmware |
 | --- | --- | --- |
-| Exact monotonic floor | `FIRMWARE_REQUIREMENTS.md:214-229` | Hardware counter in a separate domain |
-| OTP block floor fallback | `:214-229` | Hardware OTP + firmware policy |
+| Exact monotonic floor | `FIRMWARE_REQUIREMENTS.md:214-229` | Hardware counter in the AON domain, max'd with the OTP floor *(locked 1)* |
+| OTP block floor fallback | `:214-229` | Hardware OTP + firmware policy; block size per key *(locked 2)* |
 | Reserve-before-sign durable ordering | FR-STS-01/02/05 | Hardware write ordering + firmware protocol |
-| Redundant, FI-guarded index comparator | `:251-255` | Hardware |
-| Key slots, no raw pointer escape | FR-KEY-02/03 | Hardware vault, firmware handles |
+| Redundant, FI-guarded index comparator | `:251-255` | Hardware *(locked 15)* |
+| Key slots, no raw pointer escape | FR-KEY-02/03 | Hardware vault, 8 × 64 B *(locked 11)*; firmware handles |
 | Journal MAC | FR-STS-03 | Hardware HMAC engine |
-| Auth-path cache | `:241-247` | Hardware SRAM |
+| Auth-path cache and BDS state | `:241-247` | Hardware SRAM, SSE-owned *(locked 15)* |
 | Zeroize on tamper/reset | FR-KEY-06 | Hardware zeroize controller |
 | Journal record policy and recovery | FR-STS-05 | Firmware |
-| HSS index vector and exhaustion | FR-STS-10/11 | Firmware, hardware mirrors floor |
+| HSS index vector and exhaustion | FR-STS-10/11 | Firmware, hardware mirrors floor; re-key gated by ceremony *(locked 8)* |
 
 ### 2.3 Block interfaces (proposal)
 
@@ -189,7 +210,7 @@ the key-vault rule that `KEY_VAULT_DATA` is write-only
    then `check-register-schema.sh`, then
    `pqfirmware/scripts/sync-pqforge-hal-regs.sh --check`.
 
-### 3.2 Proposed SSE register block (CSR window, ABI 1, additive)
+### 3.2 SSE register block (CSR window, ABI 1, additive; approved 2026-12-23)
 
 The names follow the requirement's minimum list `STS_INDEX`, `STS_RESERVED`,
 `STS_FLOOR`, `STS_GENERATION`, `STS_STATUS`, `STS_COMMAND`, `STS_ERROR`,
@@ -223,10 +244,13 @@ extend it to what an implementer needs.
 | 0x0C4 | `STS_CAPABILITIES` | RO | - | bit0 counter, bit1 HMAC, bit2 cache, bit3 node DMA, bit4 redundant compare, bit5 zeroize, bit6 HSS vector |
 | 0x0C8 | `STS_IRQ` | W1C | 0 | DONE 0, ERROR 1, FLOOR 2, FAULT 3 |
 | 0x0CC | `STS_IRQ_ENABLE` | RW | 0 | same bits |
-| 0x0D0-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
+| 0x0D0 | `STS_FLOOR_BLOCK` | RW | 0 | OTP floor block in leaves (power of two); per-parameter-set metadata *(locked 2)* |
+| 0x0D4 | `STS_NODE_MEDIA` | RW | 0 | bit0: 0 = on-chip NVM, 1 = external NVM *(locked 4)* |
+| 0x0D8-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
 
 This leaves 0x100-0x7FC free for a future cache data window or an extended
-index area.
+index area. `STS_PARAMS` bits 27-24 carry BDS `k`; the locked default is 4
+*(locked 5)*.
 
 ### 3.3 `STS_STATUS` bits (proposal)
 
@@ -235,12 +259,13 @@ index area.
 | 0 | READY | engine initialized, key slots bound |
 | 1 | BUSY | command in progress |
 | 2 | RESERVED | a reservation is outstanding |
-| 3 | EXHAUSTED | index space exhausted; no further reserve |
+| 3 | EXHAUSTED | index space exhausted; sticky, cleared only by an approved REKEY *(locked 8)* |
 | 4 | FLOOR_DIRTY | journal ahead of the last OTP/HW floor burn |
 | 5 | CACHE_VALID | auth-path cache holds a valid path |
 | 6 | MAC_KEY_LOCKED | MAC key slot is active and non-exportable |
 | 7 | FAULT | comparator or MAC fault latched; only zeroize clears |
 | 8 | ZEROIZED | zeroize completed since reset |
+| 9 | REKEY_PENDING | exhaustion latched and a re-key is proposed, awaiting ceremony |
 
 ### 3.4 `STS_COMMAND` opcodes (proposal)
 
@@ -254,6 +279,7 @@ index area.
 | 6 | STORE_CACHE | address/length | cache persisted |
 | 7 | PROVISION | initial index, OTP floor | both slots initialized (refused if non-blank) |
 | 8 | ZEROIZE | - | key slots and cache cleared (same effect as `STS_ZEROIZE`) |
+| 9 | REKEY | ceremony approval, new epoch | exhaustion cleared only after the ceremony approves a new key and epoch *(locked 8)* |
 
 A command is accepted only when `READY && !BUSY`, the key slot is active, and
 (for RESERVE) no reservation is outstanding. Errors are reported in
@@ -278,7 +304,18 @@ the generated Rust/C++ (`pqforge_hal_regs.hpp:7`). The `[[blocks]]` entry for
 `CsrBlock` must list the new fields in ascending offset order or the generator's
 "every byte accounted for" rule fails (`register_schema.toml:11-16, 378-450`).
 
-### 3.6 Why not a new window
+### 3.6 Key-vault geometry (locked 11)
+
+The locked geometry - 8 hardware vault slots of 64-byte wrapped keys, mirrored
+by 8 firmware handles - is a `KEY_VAULT` window change, not part of the SSE
+block. `KEY_VAULT_DATA` is a 32-bit register (`register_schema.toml:265-269`),
+so one 64-byte key is written as 16 words followed by the commit strobe. The
+geometry must be generated from the schema ("one schema-generated geometry"),
+so `pqforge_hal` owns the slot count and key size constants and both firmware
+and RTL consume them. The old host model (4 slots × 8 words,
+`bsp/sim_host/sim_mmio.hpp:43-44`) is pre-lock and must be regenerated.
+
+### 3.7 Why not a new window
 
 A seventh 4 KiB window does not exist: all six windows fill the 64 KiB at
 4 KiB granularity (`register_schema.toml:30-76`). A new window would require a
@@ -298,7 +335,7 @@ forbids. The SSE is a CSR-window block.
 - Doorbell events are generation-tracked in the host model, so a repeated value
   is not a lost event (`bsp/sim_host/sim_mmio.hpp:12-17`).
 
-### 4.2 New descriptor opcodes (proposal)
+### 4.2 Descriptor opcodes (approved range, locked 15)
 
 The existing firmware opcodes are 1-4 (NTT/INTT ML-KEM/ML-DSA) and 16-18
 (SHA3-256, SHAKE128, SHAKE256) (`hal/accelerator.hpp:31-39`). Keep them; add:
@@ -386,10 +423,10 @@ the portable bytes reports `Unsupported`.
 
 Rules:
 
-1. The monotonic counter is never reset by a zeroize reset; otherwise a tamper
-   response would roll the floor back, which is exactly the attack
-   (`LMS_XMSS.md` §8.3). Only a power-on reset may clear it, and even then the
-   non-volatile value must be reloaded.
+1. The monotonic counter is never reset by a zeroize reset *(locked 1)*;
+   otherwise a tamper response would roll the floor back, which is exactly the
+   attack (`LMS_XMSS.md` §8.3). Only a power-on reset may clear it, and even
+   then the non-volatile value must be reloaded.
 2. A zeroize reset clears the key vault, the auth-path cache and the CSP SRAM,
    and latches `ZEROIZED`; a warm reset does not clear the counter.
 3. CDC: the AON counter and OTP data cross into PD_CORE through synchronizers
@@ -450,28 +487,49 @@ PQCore hardware milestones (`HARDWARE_ENABLEMENT.md:121-129`).
 | Phase | Work | Acceptance criteria | Blocked by |
 | --- | --- | --- | --- |
 | H0 Schema + model | Add SSE registers to `register_schema.toml`; regenerate; implement in `SimMmio`; sync header | `check-register-schema.sh` passes; `check-abi` passes; host tests cover access policy (RO/W1C/WO magic) | none |
-| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over `SimNvm`, OTP floor, key-slot binding | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion guard | H0 |
-| H2 SSE RTL | CSR + comparator + counter + zeroize in SystemVerilog; Verilator harness | PQVerify checkpoint traces match golden for every register sequence; comparator fault injection latches, never signs | H1 |
+| H1 SSE behavioural model | Firmware-side SSE model with redundant comparator, journal DMA over a 4 KiB-page wear-leveled NVM model, OTP + counter floor, key-slot binding, re-key latch | Every power-loss point and FI point from `RTL_COSIM_AND_ACCELERATION.md:256-268` passes; no index reuse; `kRollback` on floor ahead; exhaustion latches and REKEY is refused without ceremony; wear arithmetic over 64 pages recorded | H0 |
+| H2 SSE RTL | CSR + comparator + counter + zeroize + FI countermeasures in SystemVerilog; Verilator harness | PQVerify checkpoint traces match golden for every register sequence; comparator fault injection latches, never signs; access control on every register is checked | H1 |
 | H3 Keccak datapath | Keccak-f[1600] + sponge RTL | Bit-exact against `pqcore-hash` golden vectors (`KERNEL_SPEC.md:43-52`) | H2 |
 | H4 SHA-256 + NTT | SHA-256 compression, NTT/INTT | Bit-exact against PQCore portable kernels; ML-KEM/ML-DSA differential tests | H3 |
 | H5 FPGA build | iCE40 and ECP5 bitstreams | Timing closes; resource report recorded; bitstream reproducible | H4 |
 | H6 FPGA HIL | Board run | 72 h AND 100,000 vectors; no protocol timeout or framing desync; logs retained | Board, openfpgaloader |
 | H7 ASIC | SKY130 flow config; OpenROAD PnR when PDK available | DRC/LVS/ERC clean; STA at PVT; gate-level SDF matches golden | PDK, tools, RAM |
 
-## 9. Decisions this plan asks the owner to approve
+## 9. Locked decisions and new consequences
 
-1. **SSE register block in the CSR window** at 0x040-0x0CC as listed (§3.2),
-   additive within ABI 1.
-2. **Journal DMA as a bus master** with the SSE owning the journal region
-   (§4.3), rather than firmware-mediated writes.
-3. **BDS state owned by the SSE**, never visible to firmware, with the node
-   store behind the same DMA engine.
-4. **Monotonic counter in the always-on domain** and never cleared by a
-   zeroize reset (§6).
-5. **`k=2` BDS default** as the first implementable configuration, revisited
-   after measurement.
-6. **Descriptor opcode ranges** 0x0100-0x0130 as reserved for the SSE and
-   hash-based kernels (§4.2).
+All six items this plan previously asked the owner to approve are now locked
+(2026-12-23):
+
+| Item | Locked outcome |
+| --- | --- |
+| SSE register block at 0x040-0x0D4, additive within ABI 1 | Approved *(locked 15)* |
+| Journal DMA as a bus master owned by the SSE | Approved *(locked 15)* |
+| BDS state owned by the SSE, node store behind the DMA engine | Approved *(locked 15)* |
+| Monotonic counter in the always-on domain, never cleared by zeroize reset | Approved *(locked 1)* |
+| BDS default | `k = 4` *(locked 5)* |
+| Descriptor opcode range 0x0100-0x0130 | Approved *(locked 15)* |
+
+### 9.1 New consequences that need owner attention
+
+1. **Attack surface.** The SSE now owns DMA, key slots, the MAC, BDS state, the
+   counter and the comparator. A fault in any of them is a signing-key fault.
+   The FI evaluation level, redundancy budget (area) and access-control matrix
+   are not yet defined; they must be before the SSE holds production keys.
+2. **DMA privilege.** A bus-mastering SSE can read/write the journal region by
+   design, but its descriptors must be range-checked so a compromised firmware
+   ring cannot point it at the key vault or the boot image. The address check
+   belongs in hardware, not firmware.
+3. **Wear-leveling arena ownership.** Whether the ≥ 64-page journal arena is
+   shared across keys or per key changes the NVM size eightfold
+   (`docs/plans/STATEFUL_TREE_STORAGE.md` §9).
+4. **External node store bus.** The locked "both media" decision needs a bus
+   controller and a driver owner (firmware HAL or SSE DMA).
+5. **Re-key ceremony.** Locked decision 8 defines the gate but not who authorizes
+   it, where the new key is provisioned, or whether the exhausted key stays for
+   verification.
+6. **Counter retention.** The AON counter must survive power loss; its backup
+   (battery, FRAM, secure element) is not specified.
+
 
 ## 10. Non-claims
 
@@ -479,5 +537,7 @@ No hardware has been tested. The Verilator evidence covers the CSR register
 stub only, in-process, with no datapath (`RTL_COSIM_AND_ACCELERATION.md:141-143`).
 The FPGA numbers are build-only. There is no board, no HIL run, no silicon, no
 PDK on this host. No timing, power, side-channel, fault-resistance, FIPS, CC,
-EUCC or MISRA claim is made. All register offsets after 0x038 are proposals
-except where the schema already defines them.
+EUCC or MISRA claim is made. The SSE register offsets after 0x038 are
+owner-approved design (2026-12-23) but are not yet in the schema, not
+implemented, and not silicon; every other register offset comes from the
+schema.

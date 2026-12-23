@@ -2,10 +2,24 @@
 
 ## Status
 
-Proposed. `KeySlotTable`, the key-vault registers, the zeroize controller and
-the tamper wiring exist in host simulation; the KEK, PUF root and wrapping do
-not. No hardware has been tested; no FIPS, CC, EUCC or MISRA compliance is
-claimed.
+Accepted by the owner on 2026-12-23 (locked decisions 9-14). `KeySlotTable`,
+the key-vault registers, the zeroize controller and the tamper wiring exist in
+host simulation; the KEK, PUF root and wrapping do not. No hardware has been
+tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
+
+## Locked decisions (2026-12-23)
+
+| Locked decision | Consequence |
+| --- | --- |
+| PUF-derived root with OTP helper data; OTP-stored root as fallback (9) | Two root paths, PUF first; helper and fallback root live in OTP |
+| KEK KDF: HKDF-SHA-256 with explicit purpose labels (10) | Every derivation names its purpose; labels are part of the blob header |
+| Vault: one schema-generated geometry, 8 firmware slots of 64-byte wrapped keys mirrored by 8 hardware vault slots (11) | 16 words per slot write; no more 8-vs-4 mismatch |
+| Attestation key: per-device, derived from the root, certified by the manufacturer chain (12) | Certificate chain must be stored and verified |
+| Session keys: ephemeral per transport session, bound to the device root, discarded on close (13) | No long-term transport key; establishment protocol still needed |
+| Key backup: quorum-wrapped backup in PQFoundry custody records (14) | Custody, split knowledge and restore ceremony are requirements; see the SP 800-208 tension |
+
+These close the old open questions on root mechanism, KDF, vault geometry,
+attestation-key root, session key and backup.
 
 ## Context
 
@@ -22,7 +36,7 @@ What exists:
 - `KeySlotTable`: 8 one-based handles, `Free -> Active -> Retired -> Free`,
   metadata only, no key bytes (`include/pqfw/crypto/key_slot_table.hpp:4-8, 25-59`).
 - Key-vault MMIO registers with write-only data, commit, status and zeroize
-  (`register_schema.toml:265-295`); host model 4 slots × 32 B
+  (`register_schema.toml:265-295`); the pre-lock host model has 4 slots × 32 B
   (`bsp/sim_host/sim_mmio.hpp:43-44`).
 - A 16 KiB CSP linker region (`docs/MEMORY_MAP.md:9-16`).
 - Zeroization with read-back verification and fail-closed semantics
@@ -34,27 +48,30 @@ What exists:
   (`pqfoundry/crates/pqfoundry-device/src/puf.rs:11-54, 88-138`;
   `state.rs:11-27, 48-107`).
 
-What does not exist: a KEK, a KDF, key wrapping, a PUF driver in firmware
-(no `hal::IPuf`), and any OTP map that assigns key material a home.
-
 ## Decision
 
-1. **Hierarchy:** OTP/PUF root → KEK → purpose-bound child keys, as in
+1. **Hierarchy:** PUF-derived root (OTP helper data) with an OTP-stored root as
+   fallback → KEK → purpose-bound child keys, as in
    `docs/plans/KEY_MANAGEMENT.md` §2.
-2. **The KEK never leaves the vault** and wraps only lower-rank keys.
+2. **The KEK never leaves the vault** and wraps only lower-rank keys. It is
+   derived with **HKDF-SHA-256 and explicit purpose labels**.
 3. **Handles, not pointers:** callers receive a generation-checked `u32`
-   handle; key bytes are only ever inside the vault/CSP region.
+   handle; key bytes only ever live inside the vault/CSP region.
 4. **Wrapped blobs are purpose-, algorithm- and generation-bound** by a header
    (`KEY_MANAGEMENT.md` §6). A blob used outside its purpose is rejected.
-5. **No unwrap-to-caller-buffer API.** Unwrapping loads a vault slot.
+5. **No unwrap-to-caller-buffer API.** Unwrapping loads a vault slot. A
+   quorum-wrapped custody backup is not a caller buffer: it is unwrapped in a
+   ceremony under W-9.
 6. **Zeroize on tamper/reset:** slot retirement happens only after the RAM
    zeroize walk verifies, then a zeroize reset is requested
-   (`security_monitor.hpp:4-15`).
-7. **Public keys and digests only** may leave the CSP region; the firmware
+   (`security_monitor.hpp:4-15`). The AON floor counter is not cleared by that
+   reset.
+7. **Public keys and digests only** leave the CSP region; the firmware
    verification key's integrity is anchored by an OTP digest.
-8. **Provisioning by PQFoundry:** PUF helper, initial index, public material
-   and ceremony audit are written by the ATE; private seeds and the KEK are
-   never seen by it (`pqfoundry/docs/architecture.md:44-67`).
+8. **Provisioning by PQFoundry:** PUF helper, initial index, public material,
+   attestation certificate and ceremony audit are written by the ATE; private
+   seeds and the KEK are never seen by it
+   (`pqfoundry/docs/architecture.md:44-67`).
 
 ## Consequences
 
@@ -66,17 +83,34 @@ Positive:
   attestation key as a journal MAC key).
 - The model maps directly onto a hardware vault: the table and handles stay in
   firmware, the bytes move into hardware.
+- The PUF-first root with an OTP fallback keeps the device usable if the PUF
+  ages out, at the cost of a weaker fallback.
 
 Negative:
 
-- Availability: with no key export (SP 800-208 §8.1 restriction,
-  `LMS_XMSS.md:53-56`), a lost device means lost signing capability.
+- Availability: with no key export (SP 800-208 §8.1,
+  `LMS_XMSS.md:53-56`), a lost device means lost signing capability - except
+  through the custody backup, whose scope is discussed below.
 - Many keys share one 16 KiB CSP region and an 8-slot table; slot exhaustion
   is a hard failure, not a fallback.
-- The VAULT geometry mismatch (8 handles vs 4 × 32 B) must be fixed before
-  binding real keys.
-- A KDF and wrapping construction must be chosen and analyzed; none is
-  specified in the source.
+- The OTP fallback root is permanent and cannot be rotated.
+- A certificate chain for the attestation key must be stored, parsed and
+  verified, which is new code and new attack surface.
+- Session establishment is not designed yet.
+- Custody backup adds organizational risk: custodian collusion, share loss,
+  stale restore, and a policy for what exactly is backed up.
+
+## Backup scope and the SP 800-208 tension
+
+Locked decision 14 approves a quorum-wrapped backup. SP 800-208 §8.1 forbids
+export of HBS private keying material (`LMS_XMSS.md:53-56`), and this ADR's
+rule 5 still forbids caller-buffer export. The custody backup is compatible
+with both only if it covers the **device root/KEK and provisioning records**,
+not the HBS one-time-signature seeds and tree state, or if the owner explicitly
+accepts an exception. Recommendation: scope it to the root/KEK and records,
+and never restore a stateful key below its floor (`LMS_XMSS.md` §8.9 R1-R4).
+The backup must be threshold-split, audited in the PQFoundry hash chain, and
+rehearsed before it is relied on.
 
 ## Alternatives considered and rejected
 
@@ -85,19 +119,20 @@ Negative:
 2. **MAC-only keys (integrity without confidentiality).** Rejected: the
    journal MAC key and the seeds would be readable from storage; the
    requirement forbids key material in NVM (`FIRMWARE_REQUIREMENTS.md:262-263`).
-3. **Exportable seeds with a backup file.** Rejected: SP 800-208 restricts
-   private-key export (`LMS_XMSS.md:53-56`), and an export path defeats the
-   non-exportable root.
+3. **Exportable seeds with a plain backup file.** Rejected: SP 800-208
+   restricts private-key export (`LMS_XMSS.md:53-56`), and an export path
+   defeats the non-exportable root. The approved custody backup is a
+   ceremony-held, quorum-wrapped artifact, not an exportable file.
 4. **Software-only keys in RAM.** Rejected: lost on reset and outside the CSP
    region rule (FR-KEY-01).
-5. **PUF-only root with no OTP.** Rejected: PUF helper data and lifecycle still
-   need one-way storage, and a PUF alone is not characterized (no stability or
-   aging evidence, `puf.rs:1-5`).
-6. **OTP-only root with no PUF.** Not rejected, but deferred: OTP is one-way and
-   cannot be rotated; the decision between the two is open
-   (`FIRMWARE_REQUIREMENTS.md:319-327` item 5).
+5. **PUF-only root with no OTP.** Rejected by locked decision 9: the OTP root is
+   the fallback, and PUF stability is not characterized (`puf.rs:1-5`).
+6. **OTP-only root with no PUF.** Rejected by locked decision 9: the PUF is
+   primary; an OTP root is one-way and cannot be rotated.
+7. **Unlabeled KDF calls.** Rejected by locked decision 10: domain separation
+   must be explicit.
 
 ## References
 
 `docs/plans/KEY_MANAGEMENT.md`; `docs/FIRMWARE_REQUIREMENTS.md` §2.4, §4;
-`pqfoundry/docs/architecture.md`; `pqcore/docs/planning/LMS_XMSS.md` §3.6.
+`pqfoundry/docs/architecture.md`; `pqcore/docs/planning/LMS_XMSS.md` §3.6, §8.9.

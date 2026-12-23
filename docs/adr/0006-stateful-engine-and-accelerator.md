@@ -2,9 +2,21 @@
 
 ## Status
 
-Proposed. The register schema, firmware HAL and PQCore kernel contracts exist;
-the SSE block and the cryptographic datapath do not. No hardware has been
-tested; no FIPS, CC, EUCC or MISRA compliance is claimed.
+Accepted by the owner on 2026-12-23 (locked decision 15, plus 1 and 5). The
+register schema, firmware HAL and PQCore kernel contracts exist; the SSE block
+and the cryptographic datapath do not. No hardware has been tested; no FIPS,
+CC, EUCC or MISRA compliance is claimed.
+
+## Locked decisions (2026-12-23)
+
+| Locked decision | Consequence |
+| --- | --- |
+| The whole SSE register block is approved, including SSE-owned journal DMA, BDS state and descriptor opcodes 0x0100-0x0130 (15) | The SSE holds the most sensitive state; FI countermeasures and access control are mandatory |
+| Floor: OTP AND counter, max; counter never cleared by zeroize reset (1) | The counter is in the AON domain |
+| BDS `k = 4` default (5) | `STS_PARAMS` field value 4; retained nodes 11 |
+
+This closes the old approval items: SSE register block, journal DMA ownership,
+BDS state ownership, counter domain, BDS default and the opcode range.
 
 ## Context
 
@@ -37,11 +49,11 @@ exactly (`register_schema.toml:30-76`).
 ## Decision
 
 1. Add the **Stateful Signature Engine** as a block inside the existing CSR
-   window, using reserved words at `0x040-0x0CC` and never moving an existing
+   window, using reserved words at `0x040-0x0D4` and never moving an existing
    offset (`docs/plans/HARDWARE_INTEGRATION.md` §3).
 2. The SSE owns: the monotonic counter interface, key-slot access, the
-   HMAC-SHA-256 engine, journal DMA, the auth-path cache, the redundant
-   FI-guarded index comparator and the zeroize/tamper path.
+   HMAC-SHA-256 engine, journal DMA, the auth-path cache and BDS state, the
+   redundant FI-guarded index comparator and the zeroize/tamper path.
 3. Firmware keeps **policy**: record encoding, recovery decisions, HSS index
    vector, traversal scheduling and the reserve/commit/abort protocol.
 4. Add the **Keccak/sponge, SHA-256 and NTT/INTT datapaths** behind the same
@@ -68,8 +80,12 @@ Negative:
 
 - Every new register must be regenerated and drift-checked in three
   repositories; a schema mistake breaks all of them.
-- The SSE is a new high-value fault target: it needs redundant state, FI
-  sensors and its own zeroize, none of which exists.
+- **The SSE is now the single highest-value fault target:** it holds DMA, key
+  slots, the MAC, BDS state, the counter and the comparator. A fault anywhere
+  in it is a signing-key fault. The FI evaluation level, redundancy area and
+  access-control matrix are not yet defined.
+- A bus-mastering SSE needs hardware range checks so a compromised descriptor
+  ring cannot aim it at the key vault or the boot image.
 - Datapath area is large: the estimate for a full multi-algorithm datapath is
   100-300k LUTs (`FIRMWARE_REQUIREMENTS.md:342-347`), so FPGA bring-up will be
   partial.
@@ -80,11 +96,11 @@ Negative:
 1. **All-software state protection.** Rejected: software cannot resist rollback
    of its own storage or a fault on its own compare (`LMS_XMSS.md` §9.7).
 2. **All-hardware signing (firmware only requests a signature).** Rejected for
-   now: parameter sets and product decisions are still moving
-   (`FIRMWARE_REQUIREMENTS.md:319-327`), and an opaque hardware signer cannot be
-   validated against the golden model. The SSE exposes primitives, not policy.
+   now: parameter sets and policies are still moving, and an opaque hardware
+   signer cannot be validated against the golden model. The SSE exposes
+   primitives, not policy.
 3. **A new seventh MMIO window.** Rejected: no address space exists, and it
-   would change the window geometry that rule 1 of the ABI freezes.
+   would change the window geometry that the ABI freezes.
 4. **A vendor secure element as the whole answer.** Rejected as the primary
    design: it is closed, unverifiable here, and not in the source. It can be an
    additional floor component later.

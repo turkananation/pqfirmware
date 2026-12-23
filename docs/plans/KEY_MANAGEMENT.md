@@ -23,6 +23,26 @@ Citation conventions: `path:line` source range, `path §N` document section.
 | `pqfoundry/docs/architecture.md` | Provisioning flow, trust boundaries |
 | `pqcore/docs/planning/LMS_XMSS.md` §3-4, §8-9 | State key discipline, reservation, SP 800-208 restrictions |
 
+## 0.1 Locked decisions (2026-12-23)
+
+The owner locked the key-management decisions below. They are normative for
+this document.
+
+| # | Locked decision | Consequence | Closes |
+| ---: | --- | --- | --- |
+| 1 | Anti-rollback floor: OTP block floor **and** hardware monotonic counter, effective = max; the AON counter is never cleared by a zeroize reset | The floor is not a key, but it survives every key zeroize; key metadata records the OTP block size | `STATEFUL_TREE_STORAGE.md` §9 Q1 |
+| 2 | OTP block size per parameter set, recorded in key metadata | Journal header byte 11 `floor_block_log2`; provisioning records it per key | - |
+| 9 | Root of trust: PUF-derived root with OTP helper data; OTP-stored root as fallback | Two root paths, PUF first; helper data in OTP | §11 Q1 |
+| 10 | KEK KDF: HKDF-SHA-256 with explicit purpose labels | Every derivation names its purpose; no unlabeled KDF use | §11 Q2 |
+| 11 | Vault geometry: one schema-generated geometry, 8 firmware slots of 64-byte wrapped keys mirrored by 8 hardware vault slots | The old 8-vs-4 mismatch is gone; `KEY_VAULT_DATA` is written 16 words per slot | §11 Q3 |
+| 12 | Attestation key: per-device key derived from the root, certified by the manufacturer chain | No separately provisioned attestation key; a certificate chain must be stored and verified | §11 Q4 |
+| 13 | Session keys: ephemeral per transport session, bound to the device root, discarded on close | No long-term transport key; a session establishment protocol is needed | §11 Q5 |
+| 14 | Key backup: quorum-wrapped backup in PQFoundry custody records (custodian quorum) | Custody, split knowledge, audit and restore policy become requirements; see §6.1 for the SP 800-208 tension | §11 Q6 |
+
+The remaining rows of the original hierarchy (journal MAC key, DRBG protection) are unchanged. Consequences needing owner
+attention are in §11.
+
+
 ## 1. Principles
 
 1. **CSP** means critical security parameter: secret keys, seeds, PRF keys,
@@ -75,6 +95,13 @@ leaves the vault and is never wrapped. Public verification keys are not secret
 and are not "wrapped" in any meaningful sense; their **integrity** is what
 matters, so their digest belongs in OTP (see §5.2).
 
+Locked decision 10: the KEK and its children are derived with **HKDF-SHA-256**
+(RFC 5869) and an explicit purpose label per derivation (for example
+`PQFW/v1/kek`, `PQFW/v1/journal-mac`, `PQFW/v1/attestation`). The label is
+carried in the wrapped-blob header (§6, W-2) and in the HKDF `info` input, so a
+key derived for one purpose cannot be used for another. No unlabeled KDF call
+is permitted.
+
 ## 3. Root of trust
 
 ### 3.1 OTP
@@ -91,6 +118,11 @@ matters, so their digest belongs in OTP (see §5.2).
   - `AntiRollback` SVN thermometer word (`include/pqfw/boot/anti_rollback.hpp:4-13, 27`);
   - `NvmJournal` floor, 32 words (`include/pqfw/crypto/nvm_journal.hpp:109-111`;
     `src/crypto/nvm_journal.cpp:198-218`).
+
+Locked decision 9 makes OTP the home of the PUF **helper data** and of the
+**fallback root key** (the root used when the PUF cannot reproduce). The root
+itself is never readable by firmware in either path; only a handle enters the
+vault.
 
 **Finding:** there is no single OTP map. Three modules plus the HSS/root material
 would each take a base, and a collision is a configuration error with no
@@ -110,9 +142,12 @@ entropy, stability or aging (`puf.rs:1-5`). Reproduced secrets are wrapped in
 `Zeroizing` (`puf.rs:110-138`).
 
 The firmware has no PUF driver and no PUF HAL interface today (the HAL file
-list has no `i_puf.hpp`). The root secret on the firmware side is therefore
-"not specified in the source". **Recommendation:** add `hal::IPuf` with a
-reproduce-only contract, and keep enrollment in PQFoundry.
+list has no `i_puf.hpp`). Locked decision 9 resolves the root question: the
+**PUF-derived root is primary**, with OTP helper data, and the **OTP-stored
+root is the fallback** when the PUF cannot reproduce (for example after
+aging-related instability). The root secret never leaves the vault; the
+firmware still needs `hal::IPuf` with a reproduce-only contract (a plan, not
+an implemented interface), and enrollment stays in PQFoundry.
 
 ### 3.3 Lifecycle fuses
 
@@ -150,14 +185,14 @@ Hardware registers (`register_schema.toml:265-295`):
 `KEY_VAULT_STATUS` (READY, COMMITTED, ZEROIZED), `KEY_VAULT_ZEROIZE` (strobe
 value 1). `KEY_VAULT_DATA` reads are refused (`bsp/sim_host/sim_mmio.cpp:41-44`).
 
-Host model: **4 slots × 8 words = 32 bytes per slot**
-(`bsp/sim_host/sim_mmio.hpp:43-44`). That is smaller than the 8 handles the
-firmware table supports and only one 32-byte key per slot. **Finding:** the
-simulation vault cannot hold an LMS seed plus a tree identifier (32 + 16 = 48
-bytes) in one slot. It is a model, not silicon, but the mismatch must be
-resolved before the firmware binds real keys. **Recommendation:** define the
-vault slot size from the largest key object (at least 64 bytes for `SEED ||
-I`), and make `kMaxKeySlots` equal in firmware and hardware.
+Vault geometry is **locked** (decision 11): one schema-generated geometry, 8
+firmware slots of 64-byte wrapped keys mirrored by 8 hardware vault slots. The
+pre-lock host model (4 slots × 8 words, `bsp/sim_host/sim_mmio.hpp:43-44`) is
+superseded and must be regenerated from the schema; the earlier mismatch
+between 8 firmware handles and 4 hardware slots no longer exists.
+`KEY_VAULT_DATA` is one 32-bit register, so a 64-byte key is written as 16
+words and then committed. 64 bytes holds `SEED || I` (48 bytes) with room for a
+16-byte domain tag.
 
 ### 4.3 CSP region
 
@@ -196,15 +231,16 @@ design only. "Not specified" means the source does not define the mechanism.
 
 | Id | Key | Purpose | Type / size | Storage | Generated / provisioned by | Lifetime | Exportable | Zeroized on | Consumers | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| K0 | Device root secret | Root of all device keys | PUF secret 32 B (`puf.rs:12`) | PUF + helper | PQFoundry PUF enroll | Device | **No** | Tamper/reset | KEK derivation | D (PQFoundry model only) |
-| K1 | Device KEK | Wraps lower keys | 32 B symmetric | Vault | Device (KDF from K0) | Device | **No** | Tamper/reset | K3, K8, K4, K5, K6 | D |
+| K0 | Device root secret | Root of all device keys | 32 B (`puf.rs:12`) | PUF (primary) / OTP root (fallback) + helper | PQFoundry PUF enroll or OTP root burn *(locked 9)* | Device | **No** | Tamper/reset | KEK derivation | D (PQFoundry model only) |
+| K1 | Device KEK | Wraps lower keys | 32 B symmetric | Vault | Device (HKDF-SHA-256 from K0) *(locked 10)* | Device | **No** | Tamper/reset | K3, K4, K5, K6, K7 | D |
 | K2 | Firmware verification key | Boot trust anchor | Public LMS/HSS/ML-DSA key | OTP digest + image | Build/signing ceremony | Per image | Public | n/a | `ImageVerifier` (`src/boot/image_verifier.cpp`) | I (test vector embedded, `POST_BOOT_IMPLEMENTATION.md:18-93`) |
 | K3 | State-journal MAC key | Authenticate journal, device-bound | HMAC-SHA-256 key | Key slot | Provisioning | Device/key | **No** | Tamper/reset | `NvmJournal::mac_slot` (`src/crypto/nvm_journal.cpp:54-73`) | P (test MAC today, `POST_BOOT_IMPLEMENTATION.md:162-169`) |
 | K4 | DRBG seed protection | Protect persisted DRBG state | 32 B wrap key | Vault | Provisioning | Device | **No** | Tamper/reset | DRBG manager | D (no DRBG state at rest today, `drbg_manager.hpp:4-14`) |
-| K5 | Attestation key | Sign the measured-boot quote | LMS leaf / ML-DSA | Vault + tree | Provisioning | Per boot/device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
-| K6 | Session/transport key | Protect/authenticate the command channel | Not specified | Vault | Derivation from K1 | Per session | **No** | Reset | Transport | D (frames are CRC-only today, `POST_BOOT_IMPLEMENTATION.md:291-344`) |
-| K7 | Node-store MAC key | Authenticate external node pages | HMAC-SHA-256 | Key slot | Provisioning | Device | **No** | Tamper/reset | Node store (proposed, `STATEFUL_TREE_STORAGE.md` §5.6) | D |
+| K5 | Attestation key | Sign the measured-boot quote | LMS leaf / ML-DSA | Vault + tree | Derived from root, certified by manufacturer chain *(locked 12)* | Per device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
+| K6 | Session/transport key | Protect/authenticate the command channel | Not specified | Vault | Ephemeral, bound to the device root *(locked 13)* | Per transport session | **No** | Session close/reset | Transport | D (frames are CRC-only today, `POST_BOOT_IMPLEMENTATION.md:291-344`) |
+| K7 | Node-store MAC key | Authenticate external node pages | HMAC-SHA-256 | Key slot | Provisioning | Device | **No** | Tamper/reset | Node store (`STATEFUL_TREE_STORAGE.md` §5.6) | D |
 | K8 | Image signing key | Produce image signatures | LMS/HSS/ML-DSA private | Off-device (HSM) | Build ceremony | Per release | **No** | n/a | Build tooling | Not on device |
+| K9 | Custody backup | Disaster recovery | Quorum-wrapped root/KEK + provisioning records | PQFoundry custody records | Custodian ceremony *(locked 14)* | Custody-defined | **No** (quorum only) | n/a | Restore procedure | D |
 | S1 | Leaf index / floor | One-time-signature state | u32[8] + floor | Journal + OTP + counter | Reserve protocol | Key | n/a (not secret, integrity-critical) | Never (must survive) | Journal, SSE | I / P |
 
 ### 5.2 Notes on individual rows
@@ -225,21 +261,27 @@ design only. "Not specified" means the source does not define the mechanism.
   `POST_BOOT_IMPLEMENTATION.md:171-210`). If state is ever persisted, wrap it
   with K4 and bind it to a generation.
 - **K5.** The quote body is 80 bytes (`include/pqfw/boot/attestation.hpp:10-17, 37-54`).
-  The attestation key is stateful if it is an LMS/XMSS leaf; that is why one
-  quote per boot is a policy (`POST_BOOT_IMPLEMENTATION.md:246-252`) and why
-  its index must be journaled exactly like any other stateful key.
+  Locked decision 12 makes the attestation key per-device, derived from the
+  root and certified by the manufacturer chain. If it is an LMS/XMSS leaf it is
+  stateful; then one quote per boot remains a policy
+  (`POST_BOOT_IMPLEMENTATION.md:246-252`) and its index must be journaled
+  exactly like any other stateful key. A certificate chain from the manufacturer
+  root to the device key must be stored and verified by the challenger.
 - **K6.** There is no session key mechanism in the source. Frames are
   CRC-32C-protected with a replay window (`include/pqfw/protocol/frame_codec.hpp`,
   `replay_window.hpp`), which is integrity against noise, not authentication
-  against an attacker. **Recommendation:** derive a per-session key from K1 and
-  a device nonce and use it for frame authentication (HMAC) before any
-  claim of an authenticated channel.
+  against an attacker. Locked decision 13 fixes the policy: a key per transport
+  session, ephemeral, bound to the device root, discarded on close. The
+  establishment protocol (how the session key is agreed and how the peer
+  authenticates the device) is still "not specified in the source" and needs a
+  design.
 
 ## 6. Wrapping and slot rules
 
-*(Proposal; the requirement only says each wrapped key carries purpose,
-algorithm and generation, and a handle is invalid after zeroize or reset -
-`FIRMWARE_REQUIREMENTS.md:294-295`.)*
+W-1..W-8 are *(proposal)*; the requirement only says each wrapped key carries
+purpose, algorithm and generation, and a handle is invalid after zeroize or
+reset (`FIRMWARE_REQUIREMENTS.md:294-295`). W-9..W-11 record locked decisions
+14, 13 and 10.
 
 1. **W-1 Rank.** A key wraps only lower-rank keys. The KEK is never wrapped.
 2. **W-2 Purpose binding.** A wrapped blob header names its purpose, the
@@ -261,6 +303,34 @@ algorithm and generation, and a handle is invalid after zeroize or reset -
 8. **W-8 One owner.** A stateful key has exactly one writer (the SSE or the
    firmware journal, never both) - the single-writer rule from
    `LMS_XMSS.md` §3.2 (ST-4).
+9. **W-9 Custody backup.** A backup is quorum-wrapped and held in PQFoundry
+   custody records: no single custodian can unwrap it, and a restore is a
+   ceremony with an audit record *(locked 14)*.
+10. **W-10 Ephemeral sessions.** A session key exists for one transport
+    session, is bound to the device root, and is zeroized when the session
+    closes *(locked 13)*.
+11. **W-11 Labeled derivation.** Every KEK and child derivation is
+    HKDF-SHA-256 with an explicit purpose label; a key derived under one label
+    is refused under another *(locked 10)*.
+
+### 6.1 Custody backup: requirements and a standards tension
+
+Locked decision 14 creates custody requirements that did not exist before:
+threshold quorum over independent custodians, split knowledge (no custodian
+holds a whole share), an auditable ceremony chain (PQFoundry records every
+step in a SHA3-256 chain, `pqfoundry/docs/architecture.md:44-56`), geographic
+separation of shares, a rehearsed restore procedure, and an explicit policy for
+what happens if a quorum is lost.
+
+**Tension needing owner attention:** SP 800-208 §8.1 forbids export of HBS
+private keying material (`pqcore/docs/planning/LMS_XMSS.md:53-56`), and this
+document's earlier rule W-4 rejected any export. A quorum-wrapped backup of the
+device **root/KEK and provisioning records** is compatible with that only if
+the HBS one-time-signature seeds and tree state are not included, or if the
+owner explicitly accepts a policy exception. Recommendation: scope the custody
+backup to the root/KEK and custody records, treat an HBS-key backup as a
+separate decision, and never restore a stateful key below its floor
+(`LMS_XMSS.md` §8.9, rules R1-R4).
 
 Proposed wrapped-blob header (16 B) followed by ciphertext and a 32-byte MAC:
 
@@ -309,9 +379,11 @@ and at least Provisioned.
 | Debug port opened | Tamper source `kDebugPort`; lifecycle refuses debug after lock | `i_tamper.hpp:12-20`; `device_lifecycle.hpp:16-23` |
 | RMA | Lifecycle moves forward only; no return to Operational. Key zeroization on RMA entry is a policy requirement *(proposal)*, not implemented | `device_lifecycle.hpp:35-44`; `docs/POST_BOOT_IMPLEMENTATION.md:355-358` |
 | End of life | Terminal; OTP cannot be cleared | `i_otp.hpp:4-8` |
+| Index exhaustion | Latch, propose re-key, ceremony approves, then a new key and epoch are provisioned; no signing before that *(locked 8)* | `STATEFUL_TREE_STORAGE.md` §6.4 |
+| Custody restore | Quorum unwrap in a ceremony, restore only at or above the floor, audit record appended *(locked 14)* | `LMS_XMSS.md` §8.9 |
 
-A **zeroize reset** must not clear the monotonic counter or OTP floor; a
-**power-on reset** reloads them from non-volatile storage
+A **zeroize reset** must not clear the monotonic counter or OTP floor *(locked 1)*;
+a **power-on reset** reloads them from non-volatile storage
 (`HARDWARE_INTEGRATION.md` §6; `LMS_XMSS.md` §8.3).
 
 ## 8. Provisioning by PQFoundry
@@ -361,7 +433,8 @@ identity and an auditable custody record" (`pqfoundry/docs/architecture.md:1-6`)
 | Public key(s) / CSR | Yes (`csr.rs:157-221`) | Yes (public) |
 | Device root secret | Reproduced into `Zeroizing`, never stored | **No** |
 | KEK, journal MAC key, seeds | Loaded into the vault by the device | **No** |
-| Attestation private key | Generated on device | **No** |
+| Attestation private key | Derived on device from the root; the public key is certified by the manufacturer chain *(locked 12)* | **No** (private key) |
+| Custody backup records | Yes - quorum-wrapped backup in custody records *(locked 14)* | Custodians only, under quorum |
 
 The trust boundary is explicit: "C caller -> FFI ... untrusted", "Wire ->
 device ... CRC and exact length validated, then replay and rollback filters",
@@ -397,13 +470,17 @@ can never decrement" (`architecture.md:58-67`).
    version and operational environment, SP 800-90B entropy evidence owned by
    `pqcore-entropy`, CMVP testing and a certificate. None exists
    (`docs/FIPS_BOUNDARY.md:77-81`).
+7. **Custody backup and attestation certification.** A quorum-wrapped backup
+   *(locked 14)* and a manufacturer-certified attestation key *(locked 12)* add
+   key-export and certificate-chain concerns that a future FIPS/CC evaluation
+   must address; they do not create or support any claim today.
 
 ## 10. Threat model
 
 | Threat | Mitigation in this design | Residual |
 | --- | --- | --- |
 | NVM readout | Keys never in NVM; journal holds index and public auth paths (`FIRMWARE_REQUIREMENTS.md:257-267`) | Tree nodes are secret-derived; node store must be MACed and access-controlled |
-| NVM rollback | Device-bound MAC + generation + external floor (`nvm_journal.hpp:18-24`) | OTP block window (1024 leaves) until a hardware counter exists |
+| NVM rollback | Device-bound MAC + generation + max(OTP floor, hardware counter) *(locked 1)* | OTP block window only if the counter is absent; counter retention is the remaining risk |
 | Device cloning | PUF/OTP-bound MAC key, per-device provisioning (`FIRMWARE_REQUIREMENTS.md:265`) | A clone with the same PUF+OTP defeats software; attestation needed |
 | Fault on comparator | Redundant copies + CFI (`journal_handoff.cpp:28-78`) | Physical FI resistance belongs to hardware |
 | Fault on key slot / zeroize | Read-back verify, fail closed (`zeroize_controller.hpp:4-8`) | No hardware FI evaluation exists |
@@ -411,23 +488,37 @@ can never decrement" (`architecture.md:58-67`).
 | Key extraction via logs | No key material in logs; pqtrace rejects secret field names (`pqtrace.md:95-120`) | Developer discipline |
 | Power loss during provisioning | Reserve-burn-commit, torn record rejected (`index.rs:1-6`; `nvm_journal.cpp:254-333`) | Model-level only |
 | Supply-chain key substitution | Public key digest in OTP + signed image (proposal) | Not implemented |
+| Custody backup exposure | Quorum wrapping, split knowledge, audited ceremony *(locked 14)* | Custodian collusion or share loss; restore policy untested |
+| Backup rollback | Restore below the floor must be refused (`LMS_XMSS.md` §8.9 R1) | Requires the floor to survive restore (counter/OTP) |
+| Attestation key impersonation | Per-device derived key + manufacturer certificate chain *(locked 12)* | Chain storage and revocation policy not defined |
 
 ## 11. Open questions
 
-1. **Root mechanism:** PUF, OTP root key, or both? The source sketches both
-   (`FIRMWARE_REQUIREMENTS.md:271-274`) but implements neither on the firmware
-   side.
-2. **KEK derivation:** which KDF, with what context? Not specified in the
-   source.
-3. **Vault geometry:** slot count and bytes per slot. Firmware says 8 handles
-   (`config.hpp:47`), sim vault says 4 × 32 B (`sim_mmio.hpp:43-44`).
-4. **Attestation key root:** who provisions it (PQFoundry or the device), and
-   is it stateful? `FIRMWARE_REQUIREMENTS.md:327` item 5 leaves this open.
-5. **Session key:** is the transport authenticated at all in v1, or is the
-   UART a trusted physical channel?
-6. **Key backup:** none is possible under SP 800-208 export restrictions; is
-   the availability loss accepted?
-7. **OTP map ownership:** who owns the single map (recommendation in §3.1).
+Resolved by the 2026-12-23 lock: root mechanism (Q1, decision 9), KEK KDF
+(Q2, decision 10), vault geometry (Q3, decision 11), attestation key root
+(Q4, decision 12), session key (Q5, decision 13), key backup (Q6, decision 14).
+Q7 (OTP map ownership) remains open.
+
+Remaining and new questions:
+
+1. **OTP map ownership.** Who owns the single map (recommendation in §3.1)?
+   With PUF helper, fallback root, floor bits, lifecycle and SVN all in OTP,
+   the map is more crowded than before.
+2. **Session establishment.** Which protocol agrees the ephemeral session key
+   and authenticates the peer? Nothing is specified in the source.
+3. **Attestation certificate chain.** Where is the manufacturer chain stored,
+   how is it revoked, and does the device verify it or only present it?
+4. **Custody policy.** How many custodians, what threshold, where are shares
+   held, and what is the restore procedure? What is backed up - root/KEK and
+   records only, or HBS key material (see §6.1)?
+5. **PUF fallback trigger.** What evidence of PUF failure switches to the OTP
+   root, and is that switch one-way?
+6. **HKDF label registry.** Who owns the label namespace and how are labels
+   prevented from colliding across firmware versions?
+7. **Vault zeroize coverage.** Does the 8 × 64 B vault zeroize in one strobe,
+   and is the zeroize verified per slot?
+8. **DRBG protection (K4).** Still design-only; decide whether DRBG state is
+   ever persisted.
 
 ## 12. Non-claims
 
