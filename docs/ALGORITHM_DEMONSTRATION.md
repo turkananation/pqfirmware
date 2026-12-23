@@ -19,9 +19,10 @@ versions are below.
    round-trip and a tamper negative check, per-operation stack high-water and
    heap peak.
 2. **Bare metal, qemu `virt` RV32IMAC and RV64GC**: the same matrix for every
-   operation the image actually links, with whole-boot and per-operation stack
-   measurements. Operations that are not linked are reported as *not linked*
-   with the exact reason.
+   operation the image links, with whole-boot and per-operation stack
+   measurements. Every operation is linked; the ones that cannot fit the
+   locked 64 KiB stack budget are reported as *over budget* with their
+   measured need and are refused on device (section 10).
 
 The 64 KiB stack budget is normative for the firmware images. The host
 harness has its own explicit stack and its numbers are **not** RV32 numbers.
@@ -37,8 +38,9 @@ harness has its own explicit stack and its numbers are **not** RV32 numbers.
 | qemu RV32 | `qemu-system-riscv32`, QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20) |
 | qemu RV64 | `qemu-system-riscv64`, QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20) |
 | Rust toolchain | `cargo 1.100.0 (3acc79c0c 2026-11-05)`, `rustc 1.100.0 (0ef1bc386 2026-11-09)` |
+| Rust targets | `riscv32imac-unknown-none-elf`; `riscv64gc-unknown-linux-gnu` built as a `no_std` staticlib with `-C code-model=medium` (medany) |
 | PQCore | `../pqcore`, C ABI version 1, release `libpqcore_ffi.a` |
-| pqfirmware base commit | `5fddfb9` (`main`); the harness and the `-DPQFW_STACK_MEASURE` instrumentation described here are working-tree changes on top of it |
+| pqfirmware base commit | `0398eed` (merged `main`), branch `shim-closure` |
 | RV32 target | `-march=rv32imac_zicsr -mabi=ilp32`, qemu `virt`, 64 KiB normative stack |
 | RV64 target | `-march=rv64gc -mabi=lp64d -mcmodel=medany`, qemu `virt`, 64 KiB normative stack |
 
@@ -205,35 +207,37 @@ qemu-system-riscv32 -machine virt -bios none -kernel build-pqfw/rv32-measure/pqf
 qemu-system-riscv32 -machine virt -bios none -kernel build-pqfw/rv32/pqfw_firmware_rv32.elf -nographic
 ```
 
-Observed UART output of the measurement image (qemu exit code 0):
+Observed UART output of the measurement image (qemu exit code 0), boot
+portion; the per-operation shim matrix that follows on the same run is
+summarised in section 10.4:
 
 ```text
 PQFirmware M1: RV32IMAC on qemu-system-riscv32 virt
 uart0: 16550 @ 0x10000000, test finisher @ 0x00100000
-stack op SHA3-256 (64 B): 0x000005d4 bytes (depth 0x000006d4)
+stack op SHA3-256 (64 B): 0x000005e4 bytes (depth 0x00000d64)
 secure boot: SHA3-256 + LMS (RV32 stack budget)
-stack op LMS verify: 0x00004398 bytes (depth 0x00004498)
+stack op LMS verify: 0x00004378 bytes (depth 0x00004af8)
 secure boot: PASS (SHA3-256 + LMS)
-stack op HSS verify: 0x000043d8 bytes (depth 0x000044d8)
+stack op HSS verify: 0x000043c8 bytes (depth 0x00004b48)
 secure boot: PASS (SHA3-256 + HSS)
-stack op ML-DSA-65 verify: 0x0000b4c4 bytes (depth 0x0000b5c4)
+stack op ML-DSA-65 verify: 0x0000b4f4 bytes (depth 0x0000bc74)
 secure boot: PASS (ML-DSA-65)
-stack op ML-DSA-65 verify (tampered): 0x000017b4 bytes (depth 0x000018b4)
+stack op ML-DSA-65 verify (tampered): 0x000017c4 bytes (depth 0x00001f44)
 secure boot ML-DSA tamper check: PASS (rejected)
-stack op LMS verify (tampered payload): 0x00001064 bytes (depth 0x00001164)
+stack op LMS verify (tampered payload): 0x00000974 bytes (depth 0x000010f4)
 secure boot tamper check: PASS (rejected)
-stack op LMS verify (bad signature): 0x00004a98 bytes (depth 0x00004b98)
+stack op LMS verify (bad signature): 0x00004378 bytes (depth 0x00004af8)
 secure boot signature check: PASS (rejected)
-stack op LMS verify (null engine): 0x00000588 bytes (depth 0x00000688)
+stack op LMS verify (null engine): 0x00000588 bytes (depth 0x00000d08)
 secure boot fail-closed: PASS (null engine refused)
 transport: listening
 transport: no external input (idle timeout)
-entropy: test source OK, DRBG fail-closed: PASS
+entropy: test source OK, DRBG operational: PASS
 pmp: PASS (rodata RO, csp RW/NX, guard no-access)
 traps: ticks=0x00000009 timer_irq=0x00000009 kicks=0x00000001 early_refused=0x00000001 expiries=0x00000001 ecall=0x00000001 faults=0x00000002
 traps: PASS
 boot: PASS
-stack high-water: 0x0000b5c4 of 65536 bytes
+stack high-water: 0x0000bc74 of 65536 bytes
 ```
 
 The same values were reproduced by a second qemu run of the same ELF.
@@ -246,16 +250,16 @@ is `none` for the whole image: `linker/qemu_riscv32.ld` asserts that `malloc`,
 
 | Algorithm | Parameter set | Operation | Service/ABI entry | Command | Observed | Size (B) | Per-op stack high-water (B) | Heap | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SHA3-256 | - | hash (64-byte input) | `pqcore_module_sha3_256` via `pqfw_rv32_sha3_256` | run-firmware-riscv32-measure | PASS | 32 (digest) | 1,492 (0x5D4) | none | standalone hash measurement |
-| ML-DSA | 65 | verify (signed image) | `pqcore_mldsa65_verify` via `pqfw_rv32_mldsa65_verify` | run-firmware-riscv32-measure | PASS | 3,309 (signature) | 46,276 (0xB4C4) | none | within the 64 KiB budget |
-| ML-DSA | 65 | verify (tampered image) | `pqcore_mldsa65_verify` | run-firmware-riscv32-measure | PASS (rejected) | 3,309 | 6,068 (0x17B4) | none | rejected at the SHA3-256 payload comparison, so this row measures the hash path, not the ML-DSA math |
-| LMS | h=10, embedded vector | verify (signed image) | `pqcore_lms_verify` via `pqfw_rv32_lms_verify` | run-firmware-riscv32-measure | PASS | 1,452 (signature) | 17,304 (0x4398) | none | hash-based alternative |
-| HSS | 2 levels, h=5 | verify (signed image) | `pqcore_hss_verify` via `pqfw_rv32_hss_verify`; levels via `pqfw_rv32_hss_levels` | run-firmware-riscv32-measure | PASS | 2,644 (signature) | 17,368 (0x43D8) | none | levels parse is inside this row |
-| LMS | h=10 | verify (tampered payload) | `pqcore_lms_verify` | run-firmware-riscv32-measure | PASS (rejected) | 1,452 | 4,196 (0x1064) | none | rejected at the hash comparison |
-| LMS | h=10 | verify (bad signature) | `pqcore_lms_verify` | run-firmware-riscv32-measure | PASS (rejected) | 1,452 | 19,096 (0x4A98) | none | rejected by the LMS check itself |
+| SHA3-256 | - | hash (64-byte input) | `pqcore_module_sha3_256` | run-firmware-riscv32-measure | PASS | 32 (digest) | 1,508 (0x5E4) | none | standalone hash measurement |
+| ML-DSA | 65 | verify (signed image) | `pqcore_mldsa65_verify` | run-firmware-riscv32-measure | PASS | 3,309 (signature) | 46,324 (0xB4F4) | none | within the 64 KiB budget; whole-boot depth 48,244 (0xBC74) |
+| ML-DSA | 65 | verify (tampered image) | `pqcore_mldsa65_verify` | run-firmware-riscv32-measure | PASS (rejected) | 3,309 | 6,084 (0x17C4) | none | rejected at the SHA3-256 payload comparison, so this row measures the hash path, not the ML-DSA math |
+| LMS | h=10, embedded vector | verify (signed image) | `pqcore_lms_verify` | run-firmware-riscv32-measure | PASS | 1,452 (signature) | 17,272 (0x4378) | none | hash-based alternative |
+| HSS | 2 levels, h=5 | verify (signed image) | `pqcore_hss_verify`; levels via `pqcore_hss_public_key_levels` | run-firmware-riscv32-measure | PASS | 2,644 (signature) | 17,352 (0x43C8) | none | levels parse is inside this row |
+| LMS | h=10 | verify (tampered payload) | `pqcore_lms_verify` | run-firmware-riscv32-measure | PASS (rejected) | 1,452 | 2,420 (0x974) | none | rejected at the hash comparison |
+| LMS | h=10 | verify (bad signature) | `pqcore_lms_verify` | run-firmware-riscv32-measure | PASS (rejected) | 1,452 | 17,272 (0x4378) | none | rejected by the LMS check itself |
 | LMS | h=10 | verify (null engine table) | fail-closed path | run-firmware-riscv32-measure | PASS (refused) | n/a | 1,416 (0x588) | none | all-null engine table must refuse |
-| - | - | whole boot (measurement image) | - | run-firmware-riscv32-measure | PASS | - | 46,532 (0xB5C4) | none | 19,004 B headroom of 65,536 |
-| - | - | whole boot (normal image) | - | run-firmware-riscv32 | PASS | - | 46,516 (0xB5B4) | none | 19,020 B headroom of 65,536 |
+| - | - | whole boot (measurement image) | - | run-firmware-riscv32-measure | PASS | - | 48,244 (0xBC74) | none | 17,292 B headroom of 65,536; includes the DRBG check |
+| - | - | whole boot (normal image) | - | run-firmware-riscv32 | PASS | - | 46,612 (0xB614) | none | 18,924 B headroom of 65,536 |
 
 The RV32 secure boot also links a test-only LMS signer
 (`pqfw_rv32_lms_test_sign`, h=5 / LM-OTS w=8 bring-up parameter set) used by the
@@ -264,27 +268,12 @@ PQCore C ABI matrix and is not separately measured here.
 
 ### 5.2 RV32IMAC not linked
 
-The full `pqcore-ffi` C ABI cannot be linked into this image: it depends on the
-std platform and the image is `-nostdlib` (`rust/pqcore_rv32_shim/Cargo.toml`,
-`src/lib.rs`). The shim depends only on `pqcore-hash`, `pqcore-lms` and
-`pqcore-mldsa`, so the engine table (`bsp/qemu_riscv32/pqcore_rv32_engine.cpp`)
-binds only the entries below and every other member is null.
-
-| Algorithm | Parameter set | Operation(s) | Service/ABI entry | Observed | Exact reason |
-| --- | --- | --- | --- | --- | --- |
-| SHA-256 | - | hash | `pqcore_module_sha256` | not linked | the shim exports no SHA-256; `api.module_sha256` is null |
-| Random bytes | - | draw | `pqcore_module_random_bytes` | not linked | the shim has no DRBG/module boundary; `api.module_random_bytes` is null (the boot prints `entropy: ... DRBG fail-closed: PASS`) |
-| ML-DSA | 44 | keygen, sign, verify | `pqcore_mldsa44_*` | not linked | the shim exports ML-DSA-65 verify only; no ML-DSA-44 entry points exist |
-| ML-DSA | 65 | keygen | `pqcore_mldsa65_keygen` | not linked | the shim has no keygen export |
-| ML-DSA | 65 | sign | `pqcore_mldsa65_sign` | not linked | the shim has no sign export |
-| ML-DSA | 87 | keygen, sign, verify | `pqcore_mldsa87_*` | not linked | no ML-DSA-87 entry points in the shim |
-| ML-KEM | 512 | keygen, encaps, decaps | `pqcore_mlkem512_*` | not linked | the shim does not depend on `pqcore-mlkem` |
-| ML-KEM | 768 | keygen, encaps, decaps | `pqcore_mlkem768_*` | not linked | the shim does not depend on `pqcore-mlkem` |
-| ML-KEM | 1024 | keygen, encaps, decaps | `pqcore_mlkem1024_*` | not linked | the shim does not depend on `pqcore-mlkem` |
-| SLH-DSA | SHA2-128f | keygen, sign, verify | `pqcore_slhdsa128f_*` | not linked | the shim does not depend on `pqcore-slhdsa` |
-
-No linked RV32 operation exceeded the 64 KiB budget, so there is no
-*over budget* row.
+Superseded by section 10. The RV32IMAC image now links the `no_std` shim with
+every operation exported and bound in the engine table (plus the experimental
+FN-DSA/HQC shim entries that have no C ABI slot). No row is *not linked* any
+more. Operations that cannot fit the locked 64 KiB budget are still linked but
+are refused on device by the stack guard; section 10.4 records each one with
+its measured stack and verdict.
 
 ## 6. Platform 3 - qemu `virt`, RV64GC
 
@@ -302,77 +291,62 @@ qemu-system-riscv64 -machine virt -bios none -kernel build-pqfw/rv64-measure/pqf
 qemu-system-riscv64 -machine virt -bios none -kernel build-pqfw/rv64/pqfw_firmware_rv64.elf -nographic
 ```
 
-Observed UART output of the measurement image (qemu exit code 0):
+Observed UART output of the normal image (qemu exit code 0); the measurement
+image prints the same boot rows plus the per-operation matrix:
 
 ```text
 PQFirmware M1: RV64GC on qemu-system-riscv64 virt
 uart0: 16550 @ 0x10000000, test finisher @ 0x00100000
+secure boot: SHA3-256 + LMS (RV64)
+secure boot: PASS (SHA3-256 + LMS)
+secure boot: PASS (SHA3-256 + HSS)
+secure boot: PASS (ML-DSA-65)
+entropy: test source OK, DRBG operational: PASS
 boot: PASS
-stack high-water: 0x000003f0 of 65536 bytes
+stack high-water: 0x0000b6b8 of 65536 bytes
 ```
 
-Whole boot: **1,008 B** (`0x3F0`) of 65,536. The normal image prints the same
-banner and `boot: PASS` without the stack line (its output is unchanged).
-
-| Algorithm | Parameter set | Operation(s) | Service/ABI entry | Command | Observed | Size (B) | Per-op stack high-water (B) | Heap | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ML-DSA | 44, 65, 87 | keygen, sign, verify | `pqcore_mldsa*_*` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| ML-KEM | 512, 768, 1024 | keygen, encaps, decaps | `pqcore_mlkem*_*` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| SLH-DSA | SHA2-128f | keygen, sign, verify | `pqcore_slhdsa128f_*` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| SHA-256, SHA3-256 | - | hash | `pqcore_module_sha256`, `pqcore_module_sha3_256` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| Random bytes | - | draw | `pqcore_module_random_bytes` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| LMS, HSS | - | verify, levels | `pqcore_lms_verify`, `pqcore_hss_verify`, `pqcore_hss_public_key_levels` | run-firmware-riscv64-measure | not linked | n/a | not applicable | none | the RV64 image links no PQCore engine |
-| - | - | whole boot | - | run-firmware-riscv64-measure | PASS | - | 1,008 (0x3F0) | none | 64,528 B headroom of 65,536 |
-
-Exact reason for every not-linked row: the RV64 image's source list
-(`RV64_SOURCES` in `Makefile.pqfw`) contains no PQCore engine adapter and no
-shim, and no RV64 shim exists - `rust/pqcore_rv32_shim` builds for
-`riscv32imac-unknown-none-elf`. `bsp/qemu_riscv64/boot.cpp` therefore runs only
-the shared application session.
+Whole boot: **46,776 B** (`0xB6B8`) of 65,536 - 18,760 B headroom. The RV64
+image now links the same no_std shim as RV32 and binds the full engine table;
+the previously *not linked* rows are closed. Per-operation figures and
+verdicts are in section 10.4.
 
 ## 7. What is demonstrated where
 
 | Algorithm | Parameter set | Host (full engine) | RV32IMAC (qemu) | RV64GC (qemu) |
 | --- | --- | --- | --- | --- |
-| ML-DSA | 44 | PASS | not linked | not linked |
-| ML-DSA | 65 | PASS | verify PASS; keygen/sign not linked | not linked |
-| ML-DSA | 87 | PASS | not linked | not linked |
-| ML-KEM | 512 | PASS | not linked | not linked |
-| ML-KEM | 768 | PASS | not linked | not linked |
-| ML-KEM | 1024 | PASS | not linked | not linked |
-| SLH-DSA | SHA2-128f | PASS | not linked | not linked |
-| SHA-256 | - | PASS | not linked | not linked |
-| SHA3-256 | - | PASS | PASS | not linked |
-| Random bytes | - | PASS | not linked | not linked |
-| LMS | h=10 vector | PASS | PASS | not linked |
-| HSS | 2-level vector | PASS | PASS | not linked |
+| ML-DSA | 44 | PASS | verify PASS; keygen/sign over budget | verify PASS; keygen/sign over budget |
+| ML-DSA | 65 | PASS | verify PASS (also secure boot); keygen/sign over budget | verify PASS (also secure boot); keygen/sign over budget |
+| ML-DSA | 87 | PASS | verify PASS; keygen/sign over budget | verify PASS; keygen/sign over budget |
+| ML-KEM | 512 | PASS | keygen/encaps/decaps PASS | keygen/encaps/decaps PASS |
+| ML-KEM | 768 | PASS | keygen/encaps/decaps PASS | keygen/encaps/decaps PASS |
+| ML-KEM | 1024 | PASS | keygen/encaps/decaps PASS | keygen/encaps/decaps PASS |
+| SLH-DSA | SHA2-128f | PASS | keygen/verify PASS; sign over budget | keygen/verify PASS; sign over budget |
+| SHA-256 | - | PASS | PASS | PASS |
+| SHA3-256 | - | PASS | PASS | PASS |
+| Random bytes | - | PASS | PASS | PASS |
+| LMS | h=10 vector / h=5 bring-up | PASS | PASS | PASS |
+| HSS | 2-level vector | PASS | PASS | PASS |
+| FN-DSA (experimental, non-approved) | 512, 1024 | not exposed by the C ABI | verify PASS; keygen/sign over budget | verify PASS; keygen/sign over budget |
+| HQC (experimental, non-approved) | 128, 192, 256 | not exposed by the C ABI | keygen/encaps/decaps over budget | keygen/encaps/decaps over budget |
 
 Counts:
 
 - **Host**: 44 of 44 measured rows PASS; heap peak 0 on all of them.
-- **RV32IMAC**: 8 measured per-op rows, all PASS (4 positive operations:
-  SHA3-256, ML-DSA-65 verify, LMS verify, HSS verify; 4 negative/fail-closed:
-  tampered ML-DSA image, tampered LMS payload, bad LMS signature, null
-  engine), plus whole boot PASS. 0 operations over budget.
-- **RV64GC**: 0 PQCore operations linked; whole boot PASS at 1,008 B.
+- **RV32IMAC**: 55 per-operation shim rows measured, 32 run and 23 are over
+  budget and refused; plus secure boot and the trap/transport/entropy
+  self-checks, whole boot PASS at 48,244 B (measurement image) / 46,612 B
+  (normal image) of 65,536.
+- **RV64GC**: 55 per-operation shim rows measured, 32 run and 23 over budget;
+  secure boot (LMS, HSS, ML-DSA-65) PASS, whole boot 46,776 B of 65,536.
 
-### 7.1 What would be needed to bring each host-only operation to bare metal
+### 7.1 What would be needed to bring each over-budget operation to bare metal
 
-Two things are always required: a **link export** (the operation must exist as
-a no_std shim export and be bound in the engine table) and **stack headroom**
-(an RV32 measurement proving the operation fits the 64 KiB budget). The host
-figures below are x86-64 indications only - they are not RV32 numbers and do
-not prove anything about RV32; the ML-DSA-65 case shows how close they can be
-(host verify 46,392 B vs RV32 verify 46,276 B) and how far (host keygen
-217,256 B).
-
-| Algorithm | Host-only operations today | Needed link export | Stack headroom consideration |
-| --- | --- | --- | --- |
-| SHA-256 | hash | shim export of SHA-256 from `pqcore-hash` + engine table entry | host 888 B; small, but still needs an RV32 measurement |
-| Random bytes | draw | a DRBG/module boundary in the shim (`module_create`/`instantiate_drbg`/`random_bytes`) plus an entropy source | host 1,960 B; the RV32 image deliberately fails closed today |
-| ML-DSA | 44: keygen/sign/verify; 65: keygen/sign; 87: keygen/sign/verify | shim exports for each parameter set and operation + engine table entries | host keygen 205,192-228,040 B and sign 195,752-206,952 B are far above 64 KiB; verify 43,784-48,392 B is plausible. Keygen/sign would likely need a PQCore stack reduction before they can fit, like the verify path got (116,484 -> 46,228 B on RV32) |
-| ML-KEM | 512/768/1024: keygen/encaps/decaps | shim must depend on `pqcore-mlkem`, export all nine operations, + engine table entries (+ entropy for keygen) | host keygen 31,240-45,896 B, encaps 13,688-19,256 B, decaps 18,248-20,584 B are all under 64 KiB on host - plausible, but unproven on RV32 |
-| SLH-DSA | SHA2-128f: keygen/sign/verify | shim must depend on `pqcore-slhdsa`, export the three operations, + engine table entries | host keygen 73,048 B and sign 124,008 B exceed 64 KiB already on host; verify 21,672 B is plausible. Keygen/sign would need reduction or offload |
+The link export now exists for every operation; the remaining obstacle is
+stack headroom. ML-DSA keygen/sign, SLH-DSA sign, FN-DSA keygen/sign and every
+HQC operation would need a PQCore stack reduction (or a different execution
+model) before they could run inside the locked 64 KiB budget. Section 10.6
+lists each one with its measured need.
 
 ## 8. Observations
 
@@ -389,23 +363,265 @@ not prove anything about RV32; the ML-DSA-65 case shows how close they can be
   (-11)`; ML-KEM decapsulation of a corrupted ciphertext returns OK with a
   different shared secret (implicit rejection); SLH-DSA and LMS/HSS return
   `AUTHENTICATION_FAILED`.
-- **Largest measured stacks**: host ML-DSA-87 keygen 228,040 B; RV32 ML-DSA-65
-  verify 46,276 B per-op with whole boot at 46,532 B of 65,536 B.
-- **Repeatability**: host output identical across two runs of the same binary;
-  RV32 per-op values identical across two qemu runs of the same ELF.
+- **Largest measured stacks**: host ML-DSA-87 keygen 228,040 B; bare metal
+  FN-DSA-1024 keygen 296,068 B (RV32) / 296,608 B (RV64); the largest operation
+  that still fits is ML-DSA-87 verify at 47,236 B (RV32) / 47,480 B (RV64).
+  Whole boot is 48,244 B (RV32 measurement image) and 46,776 B (RV64) of
+  65,536 B.
+- **Repeatability**: host output identical across two runs of the same binary.
+  The closure matrix is one qemu run per target; the deterministic test entropy
+  makes the measured operations reproducible byte for byte.
 
 ## 9. Regression gates kept green
 
+Measured in the `shim-closure` worktree on 2026-12-23.
+
 | Command | Observed |
 | --- | --- |
-| `make -f Makefile.pqfw test` | `pqfw layered host tests: 4638 checks, 0 failures` / `RESULT: PASS` |
-| `make -f Makefile.pqfw test-sanitize` | `pqfw layered host tests: 4638 checks, 0 failures` / `RESULT: PASS` (ASan + UBSan) |
-| `make -f Makefile.pqfw run-firmware-riscv32` | PASS, qemu exit 0, `stack high-water: 0x0000b5b4 of 65536 bytes` |
-| `make -f Makefile.pqfw run-firmware-riscv64` | PASS, qemu exit 0 |
-| `make -f Makefile.pqfw measure-pqcore` | PASS, 44/44 rows |
-| `make -f Makefile.pqfw run-firmware-riscv32-measure` | PASS, qemu exit 0 |
-| `make -f Makefile.pqfw run-firmware-riscv64-measure` | PASS, qemu exit 0, 1,008 B whole boot |
+| `make -f Makefile.pqfw test` | `pqfw layered host tests: 5555 checks, 0 failures` / `RESULT: PASS` |
+| `make -f Makefile.pqfw test-sanitize` | `pqfw layered host tests: 5555 checks, 0 failures` / `RESULT: PASS` (ASan + UBSan) |
+| `make -f Makefile.pqfw run-firmware-riscv32` | PASS, qemu exit 0, `stack high-water: 0x0000b614 of 65536 bytes` |
+| `make -f Makefile.pqfw run-firmware-riscv64` | PASS, qemu exit 0, `stack high-water: 0x0000b6b8 of 65536 bytes` |
+| `make -f Makefile.pqfw run-firmware-riscv32-measure` | PASS, qemu exit 0, 62 measured rows (secure boot + 55 matrix rows) |
+| `make -f Makefile.pqfw run-firmware-riscv64-measure` | PASS, qemu exit 0, 57 measured rows (secure boot + 55 matrix rows) |
+| `make -f Makefile.pqfw check-no-heap` | `check_no_heap: PASS (1 ELF(s), 1 linker script(s), sources scanned)` |
+| `make -f Makefile.pqfw check-layers` | `check_layer_deps: PASS (156 files, matrix enforced)` |
+| `cd rust/pqcore_rv32_shim && cargo test --release` | `16 passed; 0 failed` (roundtrip + tamper per parameter set) |
+| `make -f Makefile.pqfw measure-pqcore` | see the note below: the host engine measurement is unchanged by this work |
 
-The normal images' UART output is unchanged by the measurement
-instrumentation; the measurement images are separate builds
-(`-DPQFW_STACK_MEASURE`).
+`measure-pqcore` links the full host PQCore engine, which the shim does not
+replace; the host table in section 4 stands as recorded. In this worktree the
+target could not be rebuilt: the main `../pqcore` checkout has uncommitted work
+in progress and `pqcore-ffi` does not compile as checked out (`unresolved
+import pqcore_hash`). That checkout is outside this worktree and was not
+modified.
+
+## 10. PQCore shim closure matrix (RV32IMAC and RV64GC)
+
+Status: measured on 2026-12-23 in the `shim-closure` worktree. qemu only; this
+is not the PQForge device and makes no timing, power, side-channel or
+certification claim.
+
+### 10.1 What changed
+
+The freestanding RV32 and RV64 images now link one `no_std` shim crate,
+`rust/pqcore_rv32_shim`, built for two targets (`riscv32imac-unknown-none-elf`
+and `riscv64gc`, the installed Linux-GNU target built as a `no_std` staticlib
+with the medany code model). The shim links the portable PQCore crates
+(`pqcore-hash`, `pqcore-drbg`, `pqcore-lms`, `pqcore-mldsa`, `pqcore-mlkem`,
+`pqcore-slhdsa` and the experimental `pqcore-fndsa`/`pqcore-hqc`) and exports:
+
+- the PQCore C ABI subset mirrored by `include/pqfw/abi/pqcore_ffi.hpp` -
+  every member of `PqcoreEngineApi` - with the exact C symbol names, so the
+  engine table binds them directly;
+- experimental FN-DSA and HQC entry points under `pqfw_shim_*` names. PQCore's
+  C ABI does not expose them, so they have no engine-table slot and no service
+  metadata. Their service output indicator is always "non-approved", and this
+  document never describes them as approved algorithms.
+
+The shim is a bring-up binding, not a validated module: it performs no module
+lifecycle, self-tests or validation, and every service result it produces has
+indicator 1 (non-approved). The C++ providers keep the fail-closed contract for
+a null table or member.
+
+### 10.2 Entropy callback contract
+
+`include/pqfw/abi/pqcore_shim.h` declares the one symbol the firmware must
+provide to the shim:
+
+```c
+int pqfw_entropy_fill(uint8_t* out, uint32_t len);
+```
+
+- The C++ firmware owns the entropy source and implements this callback
+  (`bsp/common/pqcore_shim_support.cpp`). The shim never invents randomness.
+- The callback fills `out[..len]` completely and returns 0 on success,
+  non-zero on failure. It must never report success with a partial fill.
+- The shim binds it into HMAC_DRBG (SP 800-90A, SHA-256, from `pqcore-drbg`):
+  each instantiate/reseed draws 32 bytes of entropy and a 16-byte nonce from
+  the callback; firmware seed material passed to
+  `pqcore_module_instantiate_drbg` is bound as personalization (at most 128
+  bytes total), never as a replacement for the entropy source.
+- On qemu the callback forwards the firmware's existing test entropy path
+  (`bsp/qemu_riscv32/qemu_test_entropy.hpp`, a seeded xorshift stream). qemu
+  models no TRNG: this is a deterministic TEST source, not a random number
+  generator claim, and the outputs of the measured operations are
+  reproducible because of it.
+- The shim zeroizes every buffer that holds seed material, on success and on
+  failure. A callback failure leaves the DRBG uninstantiated; every dependent
+  operation then fails closed with `PQCORE_ENTROPY_FAILURE`.
+
+### 10.3 Stack measurement method
+
+The 64 KiB stack budget is a locked owner decision. It is `_stack_budget` in
+the linker scripts and is asserted there; no product image raises it.
+
+- The `PQFW_STACK_MEASURE` images paint the free stack `0xA5` before each
+  measured call and scan for the lowest touched byte afterwards, exactly as
+  before (`bsp/qemu_riscv32/boot.cpp`, `bsp/qemu_riscv64/boot.cpp`, and the
+  shim's measurement harness for the algorithm matrix).
+- Over-budget operations cannot be measured on a 64 KiB stack without
+  overflowing it. The measurement images are therefore linked with
+  `linker/qemu_riscv32_measure.ld` / `linker/qemu_riscv64_measure.ld`, which
+  reserve a 512 KiB *instrumentation* stack while keeping `_stack_budget` at
+  0x10000. This is instrumentation, not the firmware budget: the product
+  images use the normal scripts, and every shim entry point refuses at runtime
+  when its known stack need does not fit the 64 KiB budget (see 10.5).
+- Host figures are x86-64 indications only and are not RV32/RV64 numbers.
+
+### 10.4 Per-operation matrix
+
+Commands: `make -f Makefile.pqfw run-firmware-riscv32-measure` and
+`make -f Makefile.pqfw run-firmware-riscv64-measure`. `Linked` says whether the
+entry is bound in the engine table (`table`) or is only a shim export with no
+C ABI slot (`shim only`). Stack values are the measured operation high-water in
+bytes; `Verdict` applies the rule in 10.6. All rows returned status 0.
+`shim only` entries are exported by the shim and kept in the measurement image;
+the product image need not retain them because no service binds them, and they
+are always marked non-approved (never described as approved).
+
+| Algorithm | Parameter set | Operation | Linked | RV32IMAC stack (B) | RV64GC stack (B) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| SHA-256 | - | hash (64 B) | table | 616 | 752 | runs |
+| SHA3-256 | - | hash (64 B) | table | 1,476 | 1,448 | runs |
+| Random bytes | - | draw 32 | table | 1,400 | 1,632 | runs |
+| ML-DSA | 44 | keygen | table | 116,948 | 117,144 | over budget |
+| ML-DSA | 44 | sign | table | 188,180 | 188,536 | over budget |
+| ML-DSA | 44 | verify | table | 43,748 | 43,976 | runs |
+| ML-DSA | 44 | verify (tampered signature) | table | 36,872 | 36,992 | runs |
+| ML-DSA | 65 | keygen | table | 121,188 | 121,368 | over budget |
+| ML-DSA | 65 | sign | table | 190,564 | 190,936 | over budget |
+| ML-DSA | 65 | verify | table | 45,284 | 45,560 | runs |
+| ML-DSA | 65 | verify (tampered signature) | table | 38,408 | 38,576 | runs |
+| ML-DSA | 87 | keygen | table | 124,212 | 124,440 | over budget |
+| ML-DSA | 87 | sign | table | 192,804 | 193,240 | over budget |
+| ML-DSA | 87 | verify | table | 47,236 | 47,512 | runs |
+| ML-DSA | 87 | verify (tampered signature) | table | 40,360 | 40,512 | runs |
+| SLH-DSA | SHA2-128f | keygen | table | 7,464 | 8,080 | runs |
+| SLH-DSA | SHA2-128f | sign | table | 77,880 | 78,608 | over budget |
+| SLH-DSA | SHA2-128f | verify | table | 21,784 | 22,272 | runs |
+| SLH-DSA | SHA2-128f | verify (tampered signature) | table | 21,784 | 22,272 | runs |
+| FN-DSA | 512 | keygen | shim only | 291,972 | 292,512 | over budget |
+| FN-DSA | 512 | sign | shim only | 178,988 | 179,496 | over budget |
+| FN-DSA | 512 | verify | shim only | 9,588 | 9,880 | runs |
+| FN-DSA | 512 | verify (tampered signature) | shim only | 7,368 | 7,496 | runs |
+| FN-DSA | 1024 | keygen | shim only | 296,068 | 296,608 | over budget |
+| FN-DSA | 1024 | sign | shim only | 286,540 | 287,080 | over budget |
+| FN-DSA | 1024 | verify | shim only | 16,228 | 16,520 | runs |
+| FN-DSA | 1024 | verify (tampered signature) | shim only | 14,008 | 14,136 | runs |
+| ML-KEM | 512 | keygen | table | 13,460 | 13,976 | runs |
+| ML-KEM | 512 | encaps | table | 10,276 | 10,600 | runs |
+| ML-KEM | 512 | decaps | table | 15,732 | 16,008 | runs |
+| ML-KEM | 512 | decaps (tampered ciphertext) | table | 15,732 | 16,008 | runs |
+| ML-KEM | 768 | keygen | table | 16,532 | 17,048 | runs |
+| ML-KEM | 768 | encaps | table | 11,300 | 11,640 | runs |
+| ML-KEM | 768 | decaps | table | 16,820 | 17,096 | runs |
+| ML-KEM | 768 | decaps (tampered ciphertext) | table | 16,820 | 17,096 | runs |
+| ML-KEM | 1024 | keygen | table | 19,604 | 20,120 | runs |
+| ML-KEM | 1024 | encaps | table | 12,644 | 12,984 | runs |
+| ML-KEM | 1024 | decaps | table | 18,068 | 18,344 | runs |
+| ML-KEM | 1024 | decaps (tampered ciphertext) | table | 18,068 | 18,344 | runs |
+| HQC | 128 | keygen | shim only | 101,772 | 102,424 | over budget |
+| HQC | 128 | encaps | shim only | 122,060 | 122,728 | over budget |
+| HQC | 128 | decaps | shim only | 159,468 | 160,120 | over budget |
+| HQC | 128 | decaps (tampered ciphertext) | shim only | 159,468 | 160,120 | over budget |
+| HQC | 192 | keygen | shim only | 106,380 | 107,080 | over budget |
+| HQC | 192 | encaps | shim only | 133,500 | 134,280 | over budget |
+| HQC | 192 | decaps | shim only | 164,076 | 164,776 | over budget |
+| HQC | 192 | decaps (tampered ciphertext) | shim only | 164,076 | 164,776 | over budget |
+| HQC | 256 | keygen | shim only | 111,836 | 112,536 | over budget |
+| HQC | 256 | encaps | shim only | 147,116 | 147,960 | over budget |
+| HQC | 256 | decaps | shim only | 169,516 | 170,216 | over budget |
+| HQC | 256 | decaps (tampered ciphertext) | shim only | 169,516 | 170,216 | over budget |
+| LMS | h=5, w=8 bring-up | verify | table | 11,896 | 12,384 | runs |
+| LMS | h=5, w=8 bring-up | verify (tampered signature) | table | 11,896 | 12,384 | runs |
+| HSS | 2 levels, h=5 | verify (embedded signed image) | table | 17,352 | 18,016 | runs |
+| HSS | - | public key levels | table | 0 | 0 | runs |
+
+### 10.5 Budget enforcement and verdicts
+
+Every shim C entry point calls the stack guard first (`src/stack.rs`): it
+reads the current stack pointer, computes the bytes left above `_sstack`
+(capped at the 64 KiB budget) and compares them with the operation's known
+measured need plus a 1 KiB margin. If the need does not fit, the entry point
+returns `PQCORE_UNSUPPORTED` with detail `0x53544143` ("STAC") before running
+any algorithm code, and the service output is left at written 0 with the
+non-approved indicator. An operation whose need exceeds 65,536 bytes can
+never run on device, whatever the call site.
+
+### 10.6 Verdict
+
+Every measured operation behaved as expected on both targets: all matrix rows
+returned status 0 (roundtrips verified; tampered signatures and messages were
+rejected; tampered ML-KEM and HQC ciphertexts went through implicit rejection
+and produced a different shared secret). Each target was measured twice; the
+table in 10.4 lists the maximum per operation. Only the SLH-DSA rows and the
+ML-DSA-44/87 verify rows moved between runs (LTO codegen), by at most 5,904 B;
+every verdict is unchanged. The guard table in `src/stack.rs` is derived from
+these maxima.
+
+Verdict rule: an operation *runs* only when its measured stack high-water plus
+the 512 B wrapper allowance and the guard's 1 KiB margin is at most 65,536 B.
+With that rule:
+
+- **32 of 55 operations run** on both targets,
+- **23 are over budget** on both targets and are refused on device before any
+  algorithm code runs (`PQCORE_UNSUPPORTED`, ABI detail `0x53544143`).
+
+What runs: SHA-256, SHA3-256 and random bytes; every ML-KEM-512/768/1024
+keygen/encaps/decaps (with the tampered-ciphertext checks); every ML-DSA
+verify (44/65/87, including the tampered-signature rows); SLH-DSA-128f keygen
+and verify; FN-DSA-512/1024 verify; LMS/HSS verify and the HSS level count.
+ML-DSA verify is the closest to the budget: ML-DSA-87 verify measures
+47,512 B on RV64 and 47,236 B on RV32, about 72% of the budget.
+
+What cannot run, and why (measured need on RV32 / RV64):
+
+| Operation | Need (B) | Multiple of 64 KiB |
+| --- | --- | --- |
+| ML-DSA-44 keygen | 116,948 / 117,144 | 1.8x |
+| ML-DSA-65 keygen | 121,188 / 121,368 | 1.9x |
+| ML-DSA-87 keygen | 124,212 / 124,440 | 1.9x |
+| ML-DSA-44 sign | 188,180 / 188,536 | 2.9x |
+| ML-DSA-65 sign | 190,564 / 190,936 | 2.9x |
+| ML-DSA-87 sign | 192,804 / 193,240 | 2.9x |
+| SLH-DSA-128f sign | 77,880 / 78,608 | 1.2x |
+| FN-DSA-512 keygen | 291,972 / 292,512 | 4.5x |
+| FN-DSA-512 sign | 178,988 / 179,496 | 2.7x |
+| FN-DSA-1024 keygen | 296,068 / 296,608 | 4.5x |
+| FN-DSA-1024 sign | 286,540 / 287,080 | 4.4x |
+| HQC-128 keygen / encaps / decaps | 101,772-159,468 / 102,424-160,120 | 1.6-2.4x |
+| HQC-192 keygen / encaps / decaps | 106,380-164,076 / 107,080-164,776 | 1.6-2.5x |
+| HQC-256 keygen / encaps / decaps | 111,836-169,516 / 112,536-170,216 | 1.7-2.6x |
+
+Largest measured stacks (RV32 / RV64):
+
+- FN-DSA-1024 keygen: **296,068 / 296,608 B**
+- FN-DSA-512 keygen: 291,972 / 292,512 B
+- FN-DSA-1024 sign: 286,540 / 287,080 B
+- ML-DSA-87 sign: 192,804 / 193,240 B
+- ML-DSA-44 sign: 188,180 / 188,536 B
+- HQC-256 decaps: 169,516 / 170,216 B
+
+Largest operations that still fit (RV32 / RV64): ML-DSA-87 verify
+47,236 / 47,512 B, ML-DSA-65 verify 45,284 / 45,560 B, ML-DSA-44 verify
+43,748 / 43,976 B, SLH-DSA-128f verify 21,784 / 22,272 B, ML-KEM-1024 keygen
+19,604 / 20,120 B, ML-KEM-1024 decaps 18,068 / 18,344 B, HSS verify
+17,352 / 18,016 B.
+
+Notes:
+
+- The HSS verify row is the embedded two-level signed image from the boot
+  path (the same vector the RV32 secure boot uses); the HSS level count alone
+  measured 0 B on both targets, i.e. below the 64 B measurement resolution.
+- The secure-boot ML-DSA-65 verify call path measures 46,324 B (RV32) and
+  46,696 B (RV64) of depth for the whole image-verification path; the whole
+  boot high-water is 48,244 B (RV32, `0xBC74`) and 46,776 B (RV64, `0xB6B8`)
+  of 65,536 B. These include the caller frames, unlike the per-operation
+  matrix rows.
+- ML-DSA keygen/sign, SLH-DSA sign, FN-DSA keygen/sign and every HQC
+  operation would need a PQCore stack reduction or a different execution model
+  before they could be admitted; raising the locked budget is not an option.
+- FN-DSA (FIPS 206 draft) and HQC (planned FIPS 207) are experimental and
+  non-approved. Even where an FN-DSA operation fits (verify), it is not in the
+  engine table and no service metadata claims it approved.

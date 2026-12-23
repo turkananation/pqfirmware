@@ -17,11 +17,12 @@
 #include <array>
 
 #include "common/linker_symbols.hpp"
+#include "common/pqcore_shim_support.hpp"
 #include "pqfw/abi/pqcore_ffi.hpp"
 #include "pqfw/config.hpp"
 #include "pqfw/core/result.hpp"
 #include "qemu_riscv32/lms_test_signer.hpp"
-#include "qemu_riscv32/pqcore_rv32_engine.hpp"
+#include "common/pqcore_shim_engine.hpp"
 #include "qemu_riscv32/qemu_test_entropy.hpp"
 #include "qemu_riscv32/signed_test_image.hpp"
 #include "qemu_riscv32/signed_test_image_lms.hpp"
@@ -306,7 +307,7 @@ extern "C" int pqfw_boot_main() {
   g_painted_from = painted_from;
 #endif
 
-  const pqfw::abi::PqcoreEngineApi& engine = pqfw::bsp::rv32_engine_api();
+  const pqfw::abi::PqcoreEngineApi& engine = pqfw::bsp::shim_engine_api();
 
 #if defined(PQFW_STACK_MEASURE)
   // Standalone hash measurement: SHA3-256 is the hash bound into this image.
@@ -467,14 +468,15 @@ extern "C" int pqfw_boot_main() {
     uart.write("\n");
   }
 
-  // Entropy bus driver + DRBG fail-closed. The RV32 engine shim has no DRBG
-  // entry point, so the manager must latch instead of inventing randomness.
+  // Entropy bus driver + DRBG through the shim's module boundary. The
+  // firmware supplies the entropy callback (pqfw_entropy_fill) and the shim
+  // never invents randomness: a failing source must latch.
   pqfw::bsp::QemuTestEntropy test_entropy;
   if (pqfw_app_entropy_check(&engine, &test_entropy) != 0) {
-    uart.write("entropy: FAIL (DRBG accepted without a module boundary)\n");
+    uart.write("entropy: FAIL (DRBG check)\n");
     return 1;
   }
-  uart.write("entropy: test source OK, DRBG fail-closed: PASS\n");
+  uart.write("entropy: test source OK, DRBG operational: PASS\n");
 
   // Trap vector, timer interrupt, windowed watchdog and fault routing.
   if (!pqfw::bsp::run_trap_self_test(uart)) {
@@ -496,6 +498,13 @@ extern "C" int pqfw_boot_main() {
   uart.write_hex(stack_used_bytes(painted_from));
 #endif
   uart.write(" of 65536 bytes\n");
+#if defined(PQFW_STACK_MEASURE)
+  // Per-operation matrix. It runs after the whole-boot figure was printed:
+  // its instrumentation paints the stack for each operation and is not part
+  // of the boot's own high-water mark.
+  uart.write("measure: shim operation matrix\n");
+  pqfw::bsp::run_shim_measurement(uart);
+#endif
   // The finisher write in _start powers qemu off immediately: make sure the
   // UART has actually shifted out everything before returning.
   uart.drain();

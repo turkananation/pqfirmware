@@ -17,11 +17,16 @@
 
 ENTRY(_start)
 
-_stack_size = 0x10000; /* 64 KiB, normative */
+/* Locked normative stack budget (owner decision). Never raised. A stack
+ * measurement image may enlarge the reservation through _stack_measure_size
+ * for instrumentation only; it is not the budget. */
+_stack_budget = 0x10000; /* 64 KiB, normative */
+_stack_size = DEFINED(_stack_measure_size) ? _stack_measure_size : _stack_budget;
 
 MEMORY
 {
-    RAM (rwx) : ORIGIN = 0x80000000, LENGTH = 1M
+    RAM (rwx) : ORIGIN = 0x80000000,
+                LENGTH = DEFINED(_ram_measure_length) ? _ram_measure_length : 1M
 }
 
 SECTIONS
@@ -117,8 +122,10 @@ SECTIONS
            "ERROR: critical security parameter content exceeds its 16 KiB region")
     ASSERT(_estack <= _scanary_start,
            "ERROR: stack allocation infringes the canary region")
-    ASSERT(_stack_size == 0x10000,
-           "ERROR: stack reservation must equal the 64 KiB normative budget")
+    ASSERT(_stack_budget == 0x10000,
+           "ERROR: stack budget must stay the locked 64 KiB decision")
+    ASSERT(_stack_size >= _stack_budget,
+           "ERROR: stack reservation is below the normative budget")
     ASSERT(SIZEOF(.stack) == _stack_size,
            "ERROR: stack reservation was not fully realized")
     ASSERT(!DEFINED(malloc), "ERROR: heap allocator linked into firmware")

@@ -97,7 +97,7 @@ struct Fixture {
   KeySlotTable keys;
   // The vault keeps secrets only in caller-supplied storage (the CSP region
   // in production); metadata lives inside the vault object.
-  std::array<u8, KeyVault::kStorageBytes> vault_storage;
+  std::array<pqfw::u8, KeyVault::kStorageBytes> vault_storage;
   KeyVault vault;
   TestHmac hmac;
   TestHash hash;

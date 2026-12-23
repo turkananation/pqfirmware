@@ -151,7 +151,10 @@ def worst_path(
 
 def linker_stack_size(script: Path) -> int | None:
     text = script.read_text(encoding="utf-8", errors="replace")
-    match = re.search(r"_stack_size\s*=\s*(0x[0-9A-Fa-f]+|\d+)", text)
+    # The product scripts define _stack_budget (the locked 64 KiB decision) and
+    # derive _stack_size from an optional measurement override; a measurement
+    # image must never be mistaken for the budget.
+    match = re.search(r"_stack_(?:budget|size)\s*=\s*(0x[0-9A-Fa-f]+|\d+)", text)
     if not match:
         return None
     return int(match.group(1), 0)

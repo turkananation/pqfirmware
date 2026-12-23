@@ -4,7 +4,7 @@
 
 #include "pqfw/config.hpp"
 
-#if defined(PQFW_HAVE_PQCORE_RV32)
+#if defined(PQFW_HAVE_PQCORE_SHIM)
 
 // Test-only LMS signing exports of rust/pqcore_rv32_shim.
 extern "C" {
@@ -66,7 +66,7 @@ Result<u32> lms_test_sign(ConstByteSpan message,
 }  // namespace bsp
 }  // namespace pqfw
 
-#else  // !PQFW_HAVE_PQCORE_RV32
+#else  // !PQFW_HAVE_PQCORE_SHIM
 
 namespace pqfw {
 namespace bsp {
@@ -83,4 +83,4 @@ Result<u32> lms_test_sign(ConstByteSpan /*message*/,
 }  // namespace bsp
 }  // namespace pqfw
 
-#endif  // PQFW_HAVE_PQCORE_RV32
+#endif  // PQFW_HAVE_PQCORE_SHIM
