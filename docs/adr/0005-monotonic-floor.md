@@ -112,6 +112,21 @@ Negative:
 8. **A battery-backed AON counter in the SoC.** Rejected by R2-11 in favour of
    the secure element: no battery retention, and the SE is tamper-resistant.
 
+## Engineering resolutions (2026-12-23, owner may override)
+
+- The arena is **256 pages** and the secure-element counter remains the exact primary floor; per-set block sizes are chosen so each key's OTP floor fits 256 B, e.g. 16,384-leaf blocks at `h=25` (resolutions 2, 9). Four floored keys plus 144 B non-floor = 1,168 B of 2,048 B.
+- `h = 25` is verify-only on device (resolution 3), so a 16,384-leaf block at `h=25` is a cap-fitting example, not a near-term signing configuration.
+- The SE interface default is SPI with HMAC mutual authentication under an OTP symmetric key; the part needs owner sign-off (resolution 4).
+
+## Proposed resolutions (needs owner sign-off)
+
+- OTP allocation: at most four OTP-floored stateful keys; four capped keys
+  plus 144 B of non-floor data are 1,168 B of 2,048 B (a worked device with
+  smaller h=10 keys is 1,040 B). Minimum blocks to fit the cap: h=20 512,
+  h=25 16,384: `STATEFUL_TREE_STORAGE.md` §10.2.
+- Secure-element command set, authentication and failure behavior:
+  `KEY_MANAGEMENT.md` §12.7 and `HARDWARE_INTEGRATION.md` §10.1.
+
 ## References
 
 `docs/plans/STATEFUL_TREE_STORAGE.md` §5.4, §6;

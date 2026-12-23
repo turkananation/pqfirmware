@@ -128,6 +128,23 @@ Negative:
    Rejected: it is not schema-owned and is read-only
    (`pqforge_csr.sv:8-10, 65`). The SSE needs schema-owned RW/WO registers.
 
+## Engineering resolutions (2026-12-23, owner may override)
+
+- Wear counters live in the SSE; `STS_WEAR_USED`/`STS_WEAR_QUOTA` are added at 0x0D8/0x0DC (resolution 7).
+- Arena is 256 pages with `U = 3` (resolutions 2, 10).
+- Secure element default: SPI, mutual authentication by HMAC challenge-response with a device-unique symmetric OTP key - not certificate-based; **owner sign-off required** (procurement) (resolution 4).
+- X25519 is implemented in the firmware transport layer by a vetted audited implementation outside the FIPS boundary; the accelerator/HAL does not host it (resolution 5).
+
+## Proposed resolutions (needs owner sign-off)
+
+- `KEY_VAULT_ZEROIZE_STATUS` at key-vault `0x014` with a per-slot empty bitmap,
+  a sticky verify-failed bit and the firmware protocol:
+  `HARDWARE_INTEGRATION.md` §10.2, `KEY_MANAGEMENT.md` §12.3.
+- Secure-element command set and authentication: `HARDWARE_INTEGRATION.md`
+  §10.1, `KEY_MANAGEMENT.md` §12.7.
+- Wear accounting: per-key quota and erased-page counters in the arena
+  directory, with no new MMIO required: `HARDWARE_INTEGRATION.md` §10.3.
+
 ## References
 
 `docs/plans/HARDWARE_INTEGRATION.md`; `pqforge_hal/register_schema.toml`;

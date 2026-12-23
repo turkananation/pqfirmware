@@ -261,7 +261,9 @@ extend it to what an implementer needs.
 | 0x0CC | `STS_IRQ_ENABLE` | RW | 0 | same bits |
 | 0x0D0 | `STS_FLOOR_BLOCK` | RW | 0 | OTP floor block in leaves (power of two); per-parameter-set metadata *(locked 2)* |
 | 0x0D4 | `STS_NODE_MEDIA` | RW | 0 | bit0: 0 = on-chip NVM, 1 = external NVM *(locked 4)* |
-| 0x0D8-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
+| 0x0D8 | `STS_WEAR_USED` | RO | 0 | erased pages charged to the selected key (SSE-owned, resolution 7) |
+| 0x0DC | `STS_WEAR_QUOTA` | RO | 0 | page quota of the selected key |
+| 0x0E0-0x0F4 | reserved | - | - | do not use 0x0F8/0x0FC |
 
 This leaves 0x100-0x7FC free for a future cache data window or an extended
 index area. `STS_PARAMS` bits 27-24 carry BDS `k`; the locked default is 4
@@ -438,8 +440,7 @@ the portable bytes reports `Unsupported`.
 
 The monotonic counter is no longer an AON-domain register: a tamper-resistant
 secure element holds it *(locked R2-11)*. The SE is an external part on the
-PD_IO bus (I2C/SPI - **not specified in the source**), with its own power and
-retention.
+PD_IO SPI bus (resolution 4), with its own power and retention.
 
 Rules:
 
@@ -550,21 +551,110 @@ sharing, re-key ceremony, counter retention). What remains:
    choice (SPI/QSPI/other) and the controller are still open, now owned by the
    firmware HAL.
 4. **Secure-element interface.** Locked R2-11 introduces an external
-   tamper-resistant secure element for the counter. Its bus, protocol,
-   failure policy (fail closed when absent), per-reservation latency, own wear
-   limit and attestation are all undefined.
+   tamper-resistant secure element for the counter, and resolution 4 fixes SPI
+   with HMAC mutual authentication under a device-unique OTP key. Still open:
+   the actual part (procurement, owner sign-off), the failure policy details,
+   per-reservation latency, the SE's own wear limit and whether it is attested.
 5. **Vault zeroize verification.** R2-15 requires per-slot readback after one
    strobe; the host model must implement the verification and the sticky fault,
    and the hardware must expose it.
 
 
-## 10. Non-claims
+## 10. Proposed resolutions (needs owner sign-off)
+
+These proposals close the remaining technical questions from round 2. They are
+**not** locked decisions.
+
+### 10.1 Secure-element interface (external interface)
+
+The SE holds the monotonic counter *(R2-11)*. Engineering resolution 4 fixes the
+default design; **no part is purchased yet**, so the SPI choice and the
+authentication scheme are marked **owner sign-off required** (procurement).
+
+- **Bus:** SPI on the PD_IO domain, with a dedicated chip-select. The exact
+  part is not chosen.
+- **Authentication:** mutual authentication with a device-unique **symmetric**
+  key provisioned in OTP, using an HMAC challenge-response - not a certificate.
+  Every response is MACed over `value || session nonce`, so a fake SE cannot
+  replay a lower counter.
+- **Command set:** `AUTH_INIT`, `AUTH_FINISH`, `COUNTER_READ`,
+  `COUNTER_ADVANCE_TO`, `SE_ATTEST` (optional), `SE_STATUS`. No reset, no
+  decrement. Details are in `KEY_MANAGEMENT.md` §12.7.
+- **Failure policy:** any timeout, CRC or MAC error fails closed - no signing,
+  latch, and the OTP floor remains only a backstop. The SE is never optional
+  once a key is in service.
+- **Plausibility:** `ADVANCE_TO` refuses a target more than a configured window
+  ahead of the journal, so a faulty SE cannot silently burn the whole tree.
+- **Latency:** one transaction per reservation; this is on the signing critical
+  path and must be measured.
+- **STS binding:** `STS_COUNTER0/1` mirror the SE value read at boot and after
+  each advance; firmware never caches it across operations.
+
+### 10.2 Vault zeroize register protocol
+
+Proposal: add `KEY_VAULT_ZEROIZE_STATUS` at key-vault offset `0x014`
+(`KeyVaultBlock` has 4,076 reserved bytes, so nothing moves).
+
+| Bits | Field | Meaning |
+| ---: | --- | --- |
+| 0-7 | `SLOT_EMPTY[8]` | per-slot verification passed |
+| 8 | `ZEROIZE_DONE` | all present slots verified empty |
+| 9 | `VERIFY_FAILED` | sticky; blocks every key use until reset |
+| 10 | `BUSY` | zeroize in progress |
+| 16-23 | `SLOT_PRESENT[8]` | which slots held a key |
+
+Protocol: write `KEY_VAULT_ZEROIZE = 1`, poll `BUSY`, require every present slot
+to be `SLOT_EMPTY` and `ZEROIZE_DONE` set. A slot is empty when all 64 bytes
+read `0x00`, the commit flag is clear and the slot state is Invalid - the
+hardware performs that readback; firmware sees only the bitmap. On
+`VERIFY_FAILED`, firmware requests a zeroize reset and retires nothing.
+Full text: `KEY_MANAGEMENT.md` §12.3.
+
+### 10.3 Wear accounting and quotas
+
+Resolution 7: the **SSE owns the arena and the quota counters**; firmware only
+reads and reports them. The counters are exposed as `STS_WEAR_USED` and
+`STS_WEAR_QUOTA` for the selected key slot (0x0D8/0x0DC above). The arena is
+256 pages (1 MiB) with the split boot 8, attestation 4, four signing keys 48
+each, spare 52 (resolution 2). The quota arithmetic is in
+`STATEFUL_TREE_STORAGE.md` §10.1.
+
+### 10.4 OTP budget at provisioning
+
+Provisioning computes `bits = ceil(2^h / block)` per key, refuses a key above
+256 B, and refuses the device if the sum with the 144-byte non-floor usage
+exceeds the 2,048-byte window. At most four OTP-floored stateful keys are
+allowed (boot, attestation, two signing - resolution 9), and one `otp_map`
+module owns the allocation (resolution 8). The values are written to
+`STS_FLOOR_BLOCK` and the provisioning record before any OTP burn. Worked
+example: `STATEFUL_TREE_STORAGE.md` §10.2.
+
+## 11. Engineering resolutions (2026-12-23, owner may override)
+
+| # | Resolution | Consequence here |
+| ---: | --- | --- |
+| 1 | Attestation key `h = 10`, 1024 leaves, 32 KiB tree, one page per 10,000 signatures of quota | Attestation fits one on-chip tree; quota 4 pages |
+| 2 | Arena 256 pages (1 MiB); U=3; split boot 8, attestation 4, signing 48 × 4, spare 52 | The arena directory and wear counters are sized for 256 pages |
+| 3 | On-device signing only to `h = 20`; `h = 25` verify-only | The accelerator still verifies h=25; no h=25 signing state is committed |
+| 4 | Secure element: SPI, mutual auth with a device-unique symmetric OTP key, HMAC challenge-response (not certificate-based); **owner sign-off required** (procurement) | §10.1 updated; the part is still unpurchased |
+| 5 | X25519 in the firmware transport layer, vetted audited implementation with its own CT evidence, outside the FIPS boundary; **owner sign-off required** for the exact implementation | The accelerator/HAL does not host X25519; no new PQCore primitive |
+| 6 | PUF `R`/`B` measured per device at provisioning and stored in OTP | The SE/PUF driver reads the parameters; no fixed default |
+| 7 | Wear counters in the SSE; firmware reads and reports | `STS_WEAR_USED`/`STS_WEAR_QUOTA` added at 0x0D8/0x0DC |
+| 8 | One `otp_map` module owns the OTP allocation; PQFoundry provisions it; terminal exhausted record kept for audit, secrets erased | §10.4 updated |
+| 9 | At most four OTP-floored stateful keys; block sizes chosen to fit 256 B each (e.g. 16,384 at h=25); four keys + 144 B in 1,168 B | §10.4 updated |
+| 10 | BDS charging `U = 3` for every quota calculation | The wear model is `25.6M / 3 = 8.53M` signatures |
+
+What still needs owner sign-off: the SE part (procurement), the exact X25519
+implementation, the PUF measurement procedure, and the custody operational
+details.
+
+## 12. Non-claims
 
 No hardware has been tested. The Verilator evidence covers the CSR register
 stub only, in-process, with no datapath (`RTL_COSIM_AND_ACCELERATION.md:141-143`).
 The FPGA numbers are build-only. There is no board, no HIL run, no silicon, no
 PDK on this host. No timing, power, side-channel, fault-resistance, FIPS, CC,
 EUCC or MISRA claim is made. The SSE register offsets after 0x038 are
-owner-approved design (2026-12-23) but are not yet in the schema, not
-implemented, and not silicon; every other register offset comes from the
-schema.
+owner-approved design (2026-12-23), plus the wear registers required by
+resolution 7, but they are not yet in the schema, not implemented, and not
+silicon; every other register offset comes from the schema.

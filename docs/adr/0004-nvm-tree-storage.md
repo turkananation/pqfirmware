@@ -145,6 +145,27 @@ Negative:
    arithmetic: an `h=25` tree needs 4 KiB of OTP at 1024 leaves/bit, twice the
    window, and an HSS index space of up to 2^200 cannot be represented by bits.
 
+## Engineering resolutions (2026-12-23, owner may override)
+
+- Arena grows to **256 pages (1 MiB)** with `U = 3`; split boot 8, attestation 4, four signing keys 48 each, spare 52 (resolutions 2, 10). Per-key wear counters are SSE-owned (resolution 7).
+- **On-device signing is supported to `h = 20`; `h = 25` is verify-only** until an external node store and a wear budget are demonstrated (resolution 3), narrowing locked decision 3.
+- Attestation key is **`h = 10`** (resolution 1); at most **four OTP-floored stateful keys** per device with block sizes fitting 256 B each (resolution 9); one `otp_map` module owns OTP (resolution 8).
+- Exhaustion keeps the terminal record for audit and erases key slots and secret material; verify-only retention is public material only (resolution 8).
+
+## Proposed resolutions (needs owner sign-off)
+
+- Per-key wear quotas and the **256-page** arena split (boot 8, attestation 4,
+  four signing keys 48 each, 52 spare - resolution 2):
+  `STATEFUL_TREE_STORAGE.md` §10.1. An `h=20` key needs 32 pages to exhaust
+  its tree, so four fit the 192 assigned; an `h=25` key needs 1,007 pages and
+  is therefore verify-only (resolution 3).
+- Attestation-key journal quota: `h=10` is resolved and 4 arena pages are
+  assigned; the formula is `ceil(2^h × 3 / 100,000)` pages:
+  `STATEFUL_TREE_STORAGE.md` §10.5.
+- Exhausted-key retention and zeroization order: `STATEFUL_TREE_STORAGE.md`
+  §10.3 (verify-only fields retained; seeds, auth path, BDS and MAC key wiped;
+  new key provisioned before the old one is destroyed).
+
 ## References
 
 `docs/plans/STATEFUL_TREE_STORAGE.md`; `docs/FIRMWARE_REQUIREMENTS.md` §3;

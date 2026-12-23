@@ -201,6 +201,25 @@ rehearsed before it is relied on.
     the hybrid with X25519, at the cost of a new classical dependency.
 11. **Persisting DRBG state.** Rejected by locked R2-16: reseed every boot.
 
+## Engineering resolutions (2026-12-23, owner may override)
+
+- Attestation key height is **`h = 10`** (resolution 1); it consumes the shared arena under an SSE-owned quota.
+- Secure-element default: SPI, HMAC mutual authentication with a device-unique symmetric OTP key, not certificate-based; the part is **owner sign-off required** (resolution 4).
+- X25519 lives in the firmware transport layer with its own CT evidence, outside the FIPS boundary; the exact implementation is **owner sign-off required** (resolution 5).
+- PUF `R`/`B` are measured per device at provisioning and stored in OTP (resolution 6); one `otp_map` module owns OTP (resolution 8); at most four OTP-floored stateful keys (resolution 9).
+
+## Proposed resolutions (needs owner sign-off)
+
+- PUF switch threshold: 3 retries per boot, switch after 3 consecutive failed boots (false-positive probability `p^9`), configurable at provisioning: `KEY_MANAGEMENT.md` §12.1.
+- HKDF label registry format, ownership and compile-time uniqueness test:
+  `KEY_MANAGEMENT.md` §12.2.
+- DRBG reseed-every-boot failure policy (restricted mode, no fallback):
+  `KEY_MANAGEMENT.md` §12.4.
+- Custody share locations and 3-of-5 restore procedure:
+  `KEY_MANAGEMENT.md` §12.5.
+- Hybrid X25519 + ML-KEM KDF specification (transcript, combiner, labels):
+  `KEY_MANAGEMENT.md` §12.6.
+
 ## References
 
 `docs/plans/KEY_MANAGEMENT.md`; `docs/FIRMWARE_REQUIREMENTS.md` §2.4, §4;

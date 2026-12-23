@@ -36,11 +36,11 @@ where a later section describes an older idea, the locked row wins.
 | ---: | --- | --- | --- |
 | 1 | OTP block floor **and** hardware monotonic counter; effective floor = max of both; the AON counter is never cleared by a zeroize reset | Floor is exact when the counter exists and never worse than OTP; the counter is held by a tamper-resistant secure element (R2-11) and survives every zeroize reset | Old §9 Q1 |
 | 2 | OTP block size is a per-parameter-set policy recorded in key metadata, not one global constant | Journal header carries `floor_block_log2`; `kFloorBlockSize` becomes a default, not the policy | Old §9 Q1 (block size) |
-| 3 | All SP 800-208 sets are supported for signing, which requires the external node store and BDS for `h = 20/25` | BDS + node store are mandatory, not optional; `h = 25` is supported, not "impractical" | Old §9 Q2 |
+| 3 | All SP 800-208 sets are supported for signing, which requires the external node store and BDS for `h = 20/25` | BDS + node store are mandatory, not optional. Narrowed by engineering resolution 3: on-device signing is supported to `h = 20`; `h = 25` is verify-only until demonstrated | Old §9 Q2 |
 | 4 | Node store uses both media by height: on-chip NVM for small trees, authenticated external NVM for large trees | One `INvm`-like interface with two backends and a height threshold | Old §9 Q3 |
 | 5 | BDS traversal default `k = 4` | Retained nodes `2^4-4-1 = 11`; active treehash instances `h-4`; state grows by `11n` over `k=0` | Old §9 Q4 |
 | 6 | Journal format is **v1** with the expanded layout (nothing has been released); no v2 and no migration tooling | Magic and version stay `JRNL`/1; the 384-byte layout is superseded in place; host fixtures are regenerated | Old §9 Q5 |
-| 7 | NVM: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, journal region ≥ 64 pages for wear leveling | Region map is page-based; wear budget is computed over 64 pages; the host model is too small | Old §9 Q6 |
+| 7 | NVM: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, journal region ≥ 64 pages for wear leveling | Region map is page-based; the host model is too small. Engineering resolution 2 grows the arena to 256 pages | Old §9 Q6 |
 | 8 | Exhaustion: the device latches it, proposes a re-key, and only a ceremony approval allows further signing | Exhausted is a latched state with a REKEY opcode, not a silent wrap | Old §9 Q7 |
 | 9 | Root of trust: PUF-derived root with OTP helper data; OTP-stored root as fallback | Two root paths with an explicit priority | Old KEY_MANAGEMENT Q1 |
 | 10 | KEK KDF: HKDF-SHA-256 with explicit purpose labels | Every key derivation has a label | Old KEY_MANAGEMENT Q2 |
@@ -61,7 +61,7 @@ with the first table; decisions not listed here are recorded in
 
 | Id | Locked decision | Consequence here | Closes |
 | ---: | --- | --- | --- |
-| R2-1 | Journal arena: one shared physical arena with per-key quotas and wear accounting | The ≥ 64-page arena is shared (not per key); a directory maps each key's logical slots to physical pages and tracks quota and wear per key | §9 Q1 |
+| R2-1 | Journal arena: one shared physical arena with per-key quotas and wear accounting | The arena is shared (not per key); a directory maps each key's logical slots to physical pages and tracks quota and wear per key. The size is now 256 pages (resolution 2) | §9 Q1 |
 | R2-2 | Host NVM model: keep the 8 KiB `SimNvm` and add a page/wear decorator (4 KiB pages, erase cycles, atomic writes) | Tests keep the existing model behind a decorator; no model enlargement is needed | §9 Q2 |
 | R2-3 | OTP budget per set is computed from height and block size, capped at 256 bytes per key, and recorded at provisioning | The floor bits per key are finite; the sum over keys plus root/lifecycle must fit the 2048-byte OTP window | §9 Q3 |
 | R2-4 | Re-key is authorized and provisioned by a PQFoundry custody ceremony | An exhausted device cannot re-key itself | §9 Q4 |
@@ -246,7 +246,7 @@ on-chip NVM up to `h = 10` (a full tree is at most 32 KiB), external NVM from
 | `h = 15` | Journal slot | Journal (480 B) | BDS `k=4` + external node store | Full tree 1 MiB no longer fits the small on-chip budget |
 | `h = 16` | Journal slot | Journal (512 B) | BDS `k=4` + external node store | `FIRMWARE_REQUIREMENTS.md:167-168` |
 | `h = 20` | Journal + OTP floor + monotonic counter | Journal (640 B) | BDS `k=4` + external authenticated node store; never the full tree | 32 MiB per key; now supported *(locked 3)* |
-| `h = 25` | As `h = 20` | Journal (800 B) | BDS `k=4` + external node store | Supported *(locked 3)*, with the latency and space cost documented in §7 |
+| `h = 25` | As `h = 20` | Journal (800 B) | BDS `k=4` + external node store | **Verify-only on device** *(resolution 3)*; signing needs a demonstrated external node store and wear budget |
 | XMSS^MT `d > 1` | Journal (u64) | Journal (`h*n` ≤ 1,920 B) | One BDS per layer; fractal scheduler later | `LMS_XMSS.md` §5.3 |
 | HSS `L > 1` | Journal `u32[8]` + exhaustion flag | Journal per level | Bottom tree BDS; upper trees full-cached; cached signed child keys mandatory | `pqcore-lms/src/state.rs:88-206`, `LMS_XMSS.md` §5.3 |
 
@@ -271,7 +271,7 @@ and version.
 | ---: | ---: | --- | --- | --- |
 | 0 | 4 | magic | LE u32 `0x4A524E4C` ("JRNL") | `nvm_journal.hpp:99` |
 | 4 | 2 | version | LE u16 = 1 | `nvm_journal.hpp:100` |
-| 6 | 2 effective | flags | LE u32 written at offset 6 | bit 0 committed, bit 1 reserved (`nvm_journal.cpp:11-12, 159-160`) |
+| 6 | 2 | flags | LE u16 | bit 0 committed, bit 1 reserved (repacked from the earlier overlapping LE u32 write, `nvm_journal.hpp`) |
 | 8 | 4 | generation | LE u32 | strictly increasing |
 | 12 | 4 | index | LE u32 | next unused leaf |
 | 16 | 4 | reserved | LE u32 | leaf in use or `0xFFFFFFFF` |
@@ -286,8 +286,9 @@ offset 6 as four bytes, then the generation is written at offset 8 as four
 bytes, so bytes 8-9 are overwritten. The reader at offset 6 therefore reads
 `flags | (generation << 16)` (`nvm_journal.cpp:118-124, 159-162`); only bits
 0-1 of the result are interpreted, so behaviour is correct, but the field is
-effectively `u16`. The expanded layout fixes this: flags is an explicit `u16`
-at offset 6 and generation a `u64` at offset 12.
+effectively `u16`. **Resolved in the current record:** flags is now written as
+an explicit `u16` at offset 6 with a compile-time disjointness assertion. The
+expanded layout (u64 generation at offset 12) remains the longer-term plan.
 
 **Exhaustion finding:** `NvmJournal::reserve()` writes `leaf + 1U` with no
 overflow check (`nvm_journal.cpp:377-394`), and the reader accepts
@@ -442,14 +443,15 @@ same page format and the same `INvm`-style read/write/erase/sync contract
 ### 5.7 Region map (locked NVM properties, proposal layout)
 
 Locked decision 7: 4 KiB pages, ≥ 100k erase cycles, atomic page writes, and a
-journal region of at least 64 pages for wear leveling. The map below applies
+journal region of at least 64 pages for wear leveling; engineering resolution 2
+sets it to 256 pages (1 MiB). The map below applies
 that to a device NVM; it is a production proposal, not the host model.
 
 | Region | Pages | Size | Contents |
 | --- | ---: | ---: | --- |
 | Boot/A-B | 1 | 4 KiB | A/B metadata (2 × 140 B) + boot state |
-| Journal arena | 64 | 256 KiB | Wear-leveled log of the 8 keys' two slots (1 KiB each), with a per-key superblock pointer |
-| On-chip node store | 16 | 64 KiB | Small trees (`h <= 10`) and cached child keys |
+| Journal arena | 256 | 1 MiB | Wear-leveled log of the 8 keys' two slots (1 KiB each), with a per-key superblock pointer and SSE-owned quota/wear counters |
+| On-chip node store | 16 | 64 KiB | Small trees (`h <= 10`) and cached child keys; external NVM for large trees |
 | External node store | - | device-dependent | Large trees (`h >= 15`); 8,192 pages (32 MiB) per `h=20` tree |
 
 The journal arena is **one shared physical arena** with per-key quotas and wear
@@ -474,18 +476,20 @@ the host model itself does not change.
 
 One signature costs **2 slot writes, 2 syncs, 2 read-backs and 32 OTP word
 reads** (`nvm_journal.cpp:254-333, 377-428`), plus one OTP bit per block. With
-the locked NVM properties:
+the locked NVM properties and engineering resolution 2:
 
 - a write is one 4 KiB page program (the 1 KiB slot lives inside a page);
-- the journal arena has `W = 64` pages, each endurable for `E >= 100,000`
-  erases;
-- the log rotates, so total page programs until wear-out is `W * E = 6.4e6`;
-- at two programs per signature the arena lasts **≈ 3.2 million signatures**
-  (arithmetic from the locked numbers, not a measurement).
+- the journal arena has `W = 256` pages (1 MiB), each endurable for
+  `E >= 100,000` erases;
+- the log rotates, so total page programs until wear-out is
+  `W * E = 25.6e6`;
+- at `U = 3` page programs per signature (resolution 10) the arena lasts
+  **≈ 8.53 million signatures** (arithmetic from the stated numbers, not a
+  measurement).
 
-Wear is accounted per key over the shared arena *(locked R2-1)*: the 3.2M
-figure is device-wide, and each key's quota bounds how much of it that key may
-consume. Quota values are not yet specified (see §9).
+Wear is accounted per key over the shared arena: the SSE owns the counters
+(resolution 7) and each key's quota bounds how much of the 8.53M it may
+consume (split and arithmetic in §10.1).
 
 Endurance is now specified; retention, program time and erase time are still
 **not specified in the source**. The OTP floor bit rate is one bit per block,
@@ -602,12 +606,12 @@ signature (`LMS_XMSS.md` §5.2), i.e. ~1,071 hashes plus scheduling.
 | One signature at h=10 with cached tree | ≤ 10 ms | one leaf (~1,000-8,700 hashes) + journal |
 | One signature at h=20 with BDS warm | ≤ 50 ms | one leaf + BDS scheduling (`k=4`) |
 | First signature at h=20 (cold) | ≤ 60 s | initial tree 1.1e9 hashes at 48 MHz |
-| First signature at h=25 (cold) | ≤ 30 min | 32× the h=20 tree, arithmetic only |
+| First signature at h=25 (cold) | n/a for signing (verify-only, resolution 3); if enabled, ≤ 30 min | 32× the h=20 tree, arithmetic only |
 | Key provisioning (PQFoundry) | minutes | key generation + ceremony |
 
 Every number in the `Target` column is a proposal derived from the stated
-assumption; none is measured. The `h=25` support locked by decision 3 is a
-correctness commitment, not a low-latency one.
+assumption; none is measured. `h=25` is verify-only on device per engineering
+resolution 3, so no signing latency is committed for it.
 
 ## 8. What must be in hardware versus firmware
 
@@ -641,36 +645,185 @@ ceremony - R2-4), exhausted-key retention (verify-only - R2-5), attestation-key
 algorithm (stateful LMS/XMSS - R2-7), SSE FI evaluation (full evaluation before
 production keys - R2-8), counter retention (secure element - R2-11).
 
-Remaining and new questions:
+Remaining items were taken up in round 3 and are consolidated in §11: the OTP
+sum is capped at four floored keys, the attestation key is `h = 10`, wear
+counters are SSE-owned, `h = 25` is verify-only on device, and the OTP map has
+one owner. The secure-element part and the X25519 implementation still need
+owner sign-off.
 
-1. **OTP budget sum.** Each key can claim up to 256 B, but the whole OTP window
-   is 2048 B and also holds the root, PUF helper, lifecycle and SVN. What is the
-   per-device budget split, and who enforces the sum at provisioning?
-2. **Attestation-key journaling.** Which journal/quota does the stateful
-   attestation key use (its own key id in the shared arena?), how is its
-   rollback protected, and what happens when it exhausts? Where is its
-   certificate chain stored and how is it revoked?
-3. **Secure-element interface.** Which secure element, over which bus
-   (I2C/SPI), with what protocol? What happens when the SE is absent or fails -
-   fail closed? What is the per-reservation latency, the counter's own wear
-   limit, and is the SE itself attested?
-4. **Exhausted-key secret handling.** "Retained verify-only" is recorded; is
-   the secret state zeroized after the re-key, and is the final index kept for
-   audit?
-5. **External node-store bus.** The HAL driver comes first *(R2-6)*; which bus
-   (SPI/QSPI/other) and controller?
-6. **Wear quota policy.** With per-key quotas *(R2-1)*, what quota does each key
-   get and who charges wear - firmware or the arena directory in the SSE?
-7. **PUF instability threshold.** "Repeated unstable boots" *(R2-13)* needs a
-   count and an owner; is the switch recorded in OTP forever?
-8. **Attestation certificate chain size.** A manufacturer chain for a stateful
-   LMS/XMSS attestation key may not fit the on-chip NVM; where does it live?
+## 10. Engineering resolutions (2026-12-23, owner may override)
 
-## 10. Non-claims
+These are engineering resolutions from the owner, not locked decisions and not
+mere proposals. Where a number differs from the earlier proposal record, the
+resolution is the current value.
+
+### 10.1 Arena size and wear quotas
+
+- **Arena: 256 pages (1 MiB), not 64** (resolution 2). Page programs
+  `P = 256 × 100,000 = 25,600,000`.
+- **U = 3 page programs per signature** (resolution 10): journal write, BDS
+  update, tree node. The earlier model's 2 journal + 1 BDS attribution gives the
+  same total.
+- Device-wide lifetime at U=3: `25,600,000 / 3 = 8,533,333` signatures.
+- **Wear counters live in the SSE** (resolution 7): hardware owns the arena and
+  quotas; firmware reads and reports them. The register exposure is proposed in
+  `HARDWARE_INTEGRATION.md` §11.
+
+**Split (resolution 2):**
+
+| Consumer | Slots | Pages | Page programs | Signatures at U=3 |
+| --- | ---: | ---: | ---: | ---: |
+| Boot journal | 1 | 8 | 800,000 | 266,666 |
+| Attestation key | 1 | 4 | 400,000 | 133,333 (tree exhausts at 1,024) |
+| Signing keys 0-3 | 4 | 48 each | 4,800,000 each | 1,600,000 each |
+| Spare / re-key | 2 | 52 | 5,200,000 | - |
+| **Total** | 8 | **256** | **25,600,000** | **8,533,333** |
+
+**Pages needed to carry one key to exhaustion** (`ceil(2^h × 3 / 100,000)`):
+
+| Class | Leaves | Pages at U=3 | Fits a 48-page signing quota? |
+| --- | ---: | ---: | --- |
+| h=10 | 1,024 | 1 | yes |
+| h=16 | 65,536 | 2 | yes |
+| h=20 | 1,048,576 | 32 | yes |
+| h=25 | 33,554,432 | 1,007 | **no (21× the quota)** |
+
+With the 256-page arena, four h=20 signing keys need 128 pages of the 192
+assigned, so the supported signing set (`h ≤ 20`, §10.3) fits. An h=25 key still
+cannot exhaust its tree on this arena, which is exactly why it is verify-only
+(resolution 3).
+
+Attestation sizing rule (resolution 1): one page of quota per 10,000
+signatures. At `h=10` the tree holds 1,024 quotes, so one page covers it; four
+pages are assigned, i.e. 40,000 signatures of quota, and the tree is the real
+limit.
+
+### 10.2 OTP budget allocation
+
+**Policy (resolution 9): at most four OTP-floored stateful keys per device** -
+boot, attestation and two signing. Per-key budgets are computed from height and
+block size, capped at 256 B, and recorded at provisioning.
+
+**Formula:** `bits(h, block) = ceil(2^h / block)`, `bytes = ceil(bits/8)`;
+refuse if `bytes > 256` or if the sum exceeds the window.
+
+**Non-floor usage (proposal):** PUF helper 64 B + OTP fallback root 32 B +
+lifecycle 12 B + SVN 4 B + firmware-key digest 32 B = **144 B**.
+
+**Minimum block that fits the 256 B cap** (`block ≥ 2^h / 2048`):
+
+| h | Minimum block | Floor bits | Floor bytes |
+| ---: | ---: | ---: | ---: |
+| 10 | 1 | 1,024 | 128 of 256 used |
+| 16 | 32 | 2,048 | 256 (cap) |
+| 20 | 512 | 2,048 | 256 (cap) |
+| 25 | 16,384 | 2,048 | 256 (cap; verify-only on device) |
+
+**Worked device** (four floored keys at the cap + non-floor):
+
+| Item | Bytes |
+| --- | ---: |
+| Boot key | 256 |
+| Attestation key (h=10) | 128 |
+| Signing key A | 256 |
+| Signing key B | 256 |
+| Non-floor (helper, root, lifecycle, SVN, digest) | 144 |
+| **Total** | **1,040 of 2,048 (50.8%)** |
+
+The resolution's figure is "four keys plus 144 B fit in 1,168 B", which assumes
+all four keys at the 256 B cap. Both are under the window; the difference is
+that the h=10 keys need only 128 B in this example. The remaining 880-1,008 B
+are reserve.
+
+**Policy vs arithmetic:** the four-key cap is stricter than the window. Eight
+capped keys plus non-floor would be 2,192 B (over), but five (1,424 B), six
+(1,680 B) and seven (1,936 B) would fit. The owner chose four; a later change is
+a policy decision, not an arithmetic one. OTP is one-way, so the sum must be
+computed before any burn.
+
+### 10.3 Supported parameter sets (resolution 3)
+
+| Function | Supported |
+| --- | --- |
+| Verification | every SP 800-208 set |
+| On-device signing | every SP 800-208 set with `h ≤ 20` (single-tree h, or per-layer `h' ≤ 20`) |
+| `h = 25` signing | **not supported** until an external node store and a wear budget are demonstrated |
+
+This **narrows locked decision 3** ("all SP 800-208 sets supported for
+signing") for on-device signing. The reason is arithmetic: one h=25 key needs
+~1,007 pages of amortized writes, which no realistic arena covers (§10.1). The
+h=25 rows of the §4.1 decision table therefore mean verify-only on device.
+
+### 10.4 Exhausted-key zeroization (resolution 8)
+
+**Retained (public material only):** public root, parameter set, certificate
+chain (attestation key), final index in the audit record, epoch, ceremony
+digest, and the terminal MACed journal record (`exhausted`, final index, empty
+auth path) kept for audit.
+
+**Erased:** key slots and all secret material - seeds (`SEED`, `S_XMSS`,
+`SK_PRF`), OTS/WOTS chain values, BDS stacks, cached nodes, auth path, the
+journal MAC key slot, the private key slot and transient buffers.
+
+**Order of operations:**
+
+1. The last reservation latches `EXHAUSTED`; every later `reserve()` is
+   refused.
+2. Complete or burn the in-flight signature.
+3. A PQFoundry custody ceremony approves the re-key; the new key is
+   provisioned first (OTP budget, journal region, certificate).
+4. Write the audit record to NVM.
+5. Zeroize the old key: RAM walk (`0xAA→0x55→0x00`, read-back), then vault
+   zeroize with per-slot readback (R2-15).
+6. Retire the old slots and keep the terminal record.
+7. Confirm the new key operates, then return to service.
+8. Never clear the old floor or the secure-element counter.
+
+The old key's OTP bits are not reclaimed; retiring a key costs its OTP budget
+permanently.
+
+### 10.5 Attestation key (resolution 1)
+
+`h = 10`: 1,024 leaves, 32 KiB full tree, one page per 10,000 signatures of
+quota. It fits on-chip, is cheap to traverse, and a stateful attestation key is
+used infrequently (one quote per boot is the current policy). Quota assigned: 4
+pages (§10.1). Its certificate chain storage and revocation are still to be
+defined.
+
+### 10.6 OTP map (resolution 8)
+
+One `otp_map` module in firmware owns the allocation table; PQFoundry provisions
+it. Every consumer takes an enum from that map rather than a raw word base.
+
+## 11. Open questions after the resolutions
+
+Resolved by the resolutions: arena size and split, attestation height, `h=25`
+signing support, wear-counter ownership, OTP map ownership, OTP key count and
+block sizing, BDS charging.
+
+Still open:
+
+1. **Secure-element part** - no part is purchased; the SPI choice and HMAC
+   mutual authentication need owner sign-off (procurement).
+2. **X25519 implementation** - exact vetted implementation needs owner
+   sign-off; it lives in the firmware transport layer, outside the FIPS
+   boundary.
+3. **PUF `R`/`B` measurement** - measured per device at provisioning and stored
+   in OTP; the measurement procedure and pass criteria are not defined.
+4. **h=25 enablement** - what exact demonstration (external node store size,
+   wear budget) would allow signing?
+5. **Attestation certificate chain** - storage size, verification and
+   revocation.
+6. **External node-store bus** - HAL driver first; bus/controller open.
+7. **Custody operations** - share locations and restore rehearsal.
+8. **Wear-counter register exposure** - the SSE owns the counters; the MMIO
+   shape is proposed in `HARDWARE_INTEGRATION.md` §11.
+
+## 12. Non-claims
 
 No hardware has been tested. No power-loss campaign has run on a real device.
 No constant-time property is claimed for firmware traversal (PQCore owns the CT
 evidence). No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The BDS
 memory figures are targets from the PQCore plan, not measurements, and BDS is
-not implemented in either repository today. The wear-lifetime figure is
-arithmetic over the locked endurance and page count, not a measurement.
+not implemented in either repository today. The wear-lifetime figures are
+arithmetic over the stated endurance and page counts, not measurements.

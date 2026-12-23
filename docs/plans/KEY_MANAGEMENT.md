@@ -274,7 +274,7 @@ design only. "Not specified" means the source does not define the mechanism.
 | K2 | Firmware verification key | Boot trust anchor | Public LMS/HSS/ML-DSA key | OTP digest + image | Build/signing ceremony | Per image | Public | n/a | `ImageVerifier` (`src/boot/image_verifier.cpp`) | I (test vector embedded, `POST_BOOT_IMPLEMENTATION.md:18-93`) |
 | K3 | State-journal MAC key | Authenticate journal, device-bound | HMAC-SHA-256 key | Key slot | Provisioning | Device/key | **No** | Tamper/reset | `NvmJournal::mac_slot` (`src/crypto/nvm_journal.cpp:54-73`) | P (test MAC today, `POST_BOOT_IMPLEMENTATION.md:162-169`) |
 | K4 | DRBG seed protection | Retired: DRBG state is never persisted | - | - | - | - | - | - | none | Retired *(locked R2-16)* |
-| K5 | Attestation key | Sign the measured-boot quote | **LMS/XMSS leaf (stateful)** *(R2-7)* | Vault + tree | Derived from root, certified by manufacturer chain *(locked 12)* | Per device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
+| K5 | Attestation key | Sign the measured-boot quote | **LMS/XMSS leaf (stateful, h=10)** *(R2-7, resolution 1)* | Vault + tree | Derived from root, certified by manufacturer chain *(locked 12)* | Per device | **No** | Tamper/reset | `ISignatureSigner` (`include/pqfw/boot/attestation.hpp:60-78`) | P (host ML-DSA, RV32 LMS test key, `POST_BOOT_IMPLEMENTATION.md:212-252`) |
 | K6 | Session/transport key | Protect/authenticate the command channel | Hybrid X25519 + ML-KEM secret | Vault | Ephemeral, bound to the device root *(locked 13, R2-12)* | Per transport session | **No** | Session close/reset | Transport | D (frames are CRC-only today, `POST_BOOT_IMPLEMENTATION.md:291-344`) |
 | K7 | Node-store MAC key | Authenticate external node pages | HMAC-SHA-256 | Key slot | Provisioning | Device | **No** | Tamper/reset | Node store (`STATEFUL_TREE_STORAGE.md` §5.6) | D |
 | K8 | Image signing key | Produce image signatures | LMS/HSS/ML-DSA private | Off-device (HSM) | Build ceremony | Per release | **No** | n/a | Build tooling | Not on device |
@@ -339,13 +339,16 @@ Choosing a stateful LMS/XMSS attestation key over stateless ML-DSA means:
 - **FIPS.** Stateful signing for an approved claim is hardware-restricted
   (`LMS_XMSS.md:6-9, 278-283`); the attestation signer is outside the current
   boundary.
+- **Proposed quota:** `ceil(2^h × 3 / 100,000)` arena pages; at `h=10` that is 2
+  pages total (1 journal + 1 BDS), enough for the whole 1,024-quote tree
+  (`STATEFUL_TREE_STORAGE.md` §10.4).
 
 ### 5.4 Consequence: secure-element counter (locked R2-11)
 
 Moving the monotonic counter into a tamper-resistant secure element removes the
 battery-backed AON counter, but introduces a component and an interface:
 
-- **Bus and protocol.** I2C or SPI (not specified in the source), a command set
+- **Bus and protocol.** SPI (resolution 4), a command set
   that supports read and advance-to (never decrement), and a firmware driver.
 - **Authenticity of the SE.** If the SoC cannot authenticate the SE, an
   attacker can emulate it and answer with a lower counter. The bus must carry an
@@ -361,6 +364,9 @@ battery-backed AON counter, but introduces a component and an interface:
   - the same trade-off as OTP, now inside a device whose endurance is not
   documented here.
 - **Attestation.** Whether the SE itself is attested to the host is open.
+- **Proposed command set:** `AUTH_INIT`, `AUTH_FINISH`, `COUNTER_READ`,
+  `COUNTER_ADVANCE_TO`, `SE_ATTEST`, `SE_STATUS` - no reset, no decrement; full
+  specification in §12.7 and `HARDWARE_INTEGRATION.md` §10.1.
 
 ### 5.5 Consequence: hybrid session (locked R2-12)
 
@@ -386,6 +392,10 @@ X25519 + ML-KEM adds a classical primitive:
   device still has to authenticate to the peer (attestation quote or a signed
   transcript) and the session key must be zeroized on close. When it is held
   in the vault, the per-slot verified zeroize of R2-15 applies.
+- **Proposed KDF:** transcript `T = SHA3-256("PQFW/hybrid/v1" || LP(fields))`,
+  `PRK = HKDF-Extract(salt=T, IKM=ss_K || ss_X)`,
+  `OKM = HKDF-Expand(PRK, info="PQFW/fw/v1/session/hybrid" || T, 32)`; full
+  specification in §12.6.
 
 ## 6. Wrapping and slot rules
 
@@ -589,10 +599,12 @@ can never decrement" (`architecture.md:58-67`).
    key *(locked 12, R2-7)* add key-custody and certificate-chain concerns that a
    future FIPS/CC evaluation must address; they do not create or support any
    claim today.
-8. **Hybrid session (R2-12).** X25519 is not in the current approved set.
-   A hybrid X25519 + ML-KEM key establishment must not be described as an
-   approved service; the ML-KEM half is standardized, the X25519 half is not
-   covered by the existing approved algorithms, and PQCore does not implement it.
+8. **Hybrid session (R2-12, resolution 5).** X25519 is not in the current
+   approved set. A hybrid X25519 + ML-KEM key establishment must not be
+   described as an approved service; the ML-KEM half is standardized, the
+   X25519 half is not covered by the existing approved algorithms, and PQCore
+   does not implement it. The X25519 implementation lives in the firmware
+   transport layer, outside the FIPS boundary.
 
 ## 10. Threat model
 
@@ -627,40 +639,221 @@ retention (R2-4/R2-5), attestation key is stateful (R2-7), custody scope and
 quorum (R2-9/R2-10), PUF fallback (R2-13), HKDF label registry (R2-14), vault
 zeroize verification (R2-15), DRBG state (R2-16).
 
-Remaining and new questions (the first three are the highest priority):
+Remaining and new questions after the engineering resolutions (§13):
 
-1. **X25519 dependency (R2-12).** Which implementation (crate) is adopted, is
-   it constant-time and audited, does it pass the dependency/supply-chain
-   policy, and what is the exact hybrid KDF combiner (HKDF input, transcript
-   binding)? PQCore has no X25519 today.
-2. **Attestation-key journaling (R2-7).** Which key id/quota does it use in the
-   shared arena, how is its index rollback-protected, what is its tree height,
-   and what happens when it exhausts before the signing key? Where is the
-   certificate chain stored, and how is revocation handled offline?
-3. **Secure-element interface (R2-11).** Which SE part, over which bus, with
-   what command set and authentication (an unauthenticated SE can be
-   emulated)? What is the failure policy, per-reservation latency, counter
-   endurance, and is the SE attested?
-4. **OTP map ownership.** Who owns the single map (recommendation in §3.1)?
-5. **OTP budget sum (R2-3).** Each key can claim 256 B but the window is
-   2048 B shared with root/helper/lifecycle/SVN; what is the split and who
-   enforces it at provisioning?
-6. **Exhausted-key secret handling (R2-5).** Is the secret state zeroized after
-   re-key while the public key and final index are kept for audit?
-7. **Custody operations (R2-10).** Share locations, restore procedure, and the
+1. **X25519 dependency (R2-12, resolution 5).** The location is resolved
+   (firmware transport, outside the FIPS boundary); the exact vetted, audited
+   implementation still needs owner sign-off, and the hybrid KDF combiner
+   needs approval.
+2. **Attestation certificate chain (R2-7).** The key is `h=10`; where the
+   manufacturer chain is stored, how it is verified and how it is revoked
+   offline are still open.
+3. **Secure-element part (R2-11, resolution 4).** SPI + HMAC mutual
+   authentication is the default design; the actual part is a procurement
+   decision needing owner sign-off, and failure policy/latency/endurance are
+   still to be defined with it.
+4. **Custody operations (R2-10).** Share locations, restore procedure and the
    policy when a quorum is lost.
-8. **PUF instability threshold (R2-13).** How many unstable boots trigger the
-   one-way switch, and who records it in OTP?
-9. **Label registry ownership (R2-14).** The const table exists by decision;
-   who approves new labels and how is the uniqueness test enforced in CI?
-10. **Vault zeroize hardware semantics (R2-15).** How does the strobe verify
-    each slot, and what does the sticky latch block afterwards?
-11. **DRBG reseed every boot (R2-16).** Boot now depends on a healthy entropy
-    source; what is the fail-closed policy when entropy is unavailable?
-12. **Wear quota values (R2-1).** What quota does each key get, and who charges
-    wear - firmware or the arena directory?
+5. **PUF measurement procedure (R2-13, resolution 6).** `R`/`B` are measured
+   per device; how they are measured and what pass criteria apply is open.
+6. **h=25 enablement.** What demonstration would allow signing again?
+7. **Wear-counter reporting.** The SSE owns the counters; the exact MMIO shape
+   is proposed in `HARDWARE_INTEGRATION.md` §11.
 
-## 12. Non-claims
+Resolved by the engineering resolutions: attestation height (1), arena and
+split (2), h=25 signing support (3), wear-counter ownership (7), OTP map
+ownership (8), OTP key count and block sizing (9), BDS charging (10), PUF
+`R`/`B` values (6), exhausted-key retention (8).
+
+## 12. Proposed resolutions (needs owner sign-off)
+
+These proposals close the remaining technical questions from round 2. They are
+**not** locked decisions and need owner sign-off.
+
+### 12.1 PUF instability threshold
+
+**Owner resolution (6):** `R` and `B` are **measured per device at
+provisioning and stored in OTP**; no fixed default is chosen here.
+
+What a measurement procedure would record (proposal, needs sign-off): repeat
+reproduction `M` times per boot across a few power cycles, estimate the
+per-attempt failure probability `p̂`, then choose `R` (attempts per boot) and
+`B` (consecutive failed boots before the one-way switch) so that the
+false-positive probability `p̂^(R·B)` is far below the false-negative cost.
+The trade-off is unchanged: a false positive is irreversible and loses the
+primary root, while a false negative costs one more boot. `R`/`B` and the
+measured `p̂` are provisioning metadata, not constants.
+
+### 12.2 HKDF label registry
+
+**Proposal:**
+
+- One table in `include/pqfw/crypto/hkdf_labels.hpp`:
+  `struct HkdfLabel { const char* name; const char* label; };` in a single
+  `constexpr` array.
+- Format: `PQFW/<component>/v<major>/<purpose>[/<subpurpose>]` - lowercase
+  ASCII, hyphen-separated tokens, at most 64 bytes, no NUL. Examples:
+  `PQFW/fw/v1/kek`, `PQFW/fw/v1/journal-mac`, `PQFW/fw/v1/attestation`,
+  `PQFW/fw/v1/session/hybrid`.
+- Uniqueness: a `constexpr` pair-wise comparison plus `static_assert` rejects
+  duplicates at compile time, and a host unit test asserts the table is
+  sorted, unique and non-empty.
+- Ownership: the pqfirmware crypto maintainer approves additions in review.
+  Other repositories use their own prefix (`PQFD/`, `PQCV/`) so cross-repo
+  collisions are impossible; a shared label must be registered in both tables.
+- The major version changes only for an incompatible derivation change.
+
+### 12.3 Vault zeroize hardware semantics
+
+**Proposal:**
+
+- New register `KEY_VAULT_ZEROIZE_STATUS` at key-vault offset `0x014` (the
+  `KeyVaultBlock` has 4,076 reserved bytes after 0x010, so no existing offset
+  moves).
+- Bits: `0-7 SLOT_EMPTY[8]`, `8 ZEROIZE_DONE`, `9 VERIFY_FAILED`, `10 BUSY`,
+  `16-23 SLOT_PRESENT[8]`.
+- Protocol: firmware writes `KEY_VAULT_ZEROIZE = 1` → hardware sets `BUSY` →
+  overwrites each present slot internally with `0xAA`, `0x55`, `0x00` → reads
+  each slot back → publishes `SLOT_EMPTY` → sets `ZEROIZE_DONE` or
+  `VERIFY_FAILED`. Firmware polls, never busy-waits unbounded (a bounded loop
+  with a timeout that latches).
+- "Empty" per slot means: all 64 bytes read `0x00`, the commit flag is clear
+  and the slot state is Invalid. Firmware never reads key bytes; it reads only
+  the status bitmap.
+- `VERIFY_FAILED` is sticky until reset and blocks every key lookup and every
+  signature. Firmware requests a zeroize reset.
+- Firmware retires its handles only after `ZEROIZE_DONE` with every present
+  slot empty. After zeroize, `KEY_VAULT_DATA/INDEX/COMMIT` are ignored until
+  reset.
+
+### 12.4 DRBG reseed-every-boot entropy failure policy
+
+**Proposal:**
+
+- Boot instantiates the DRBG only when the source reports `kReady`. Bounded
+  retries (for example three reads with a timeout), then latch.
+- If the source is unhealthy at boot, the device enters a restricted mode:
+  signature **verification** and read-only/transport commands continue; key
+  generation, signing (including attestation and LMS/XMSS signing) and random
+  bytes are refused. There is no fallback RNG and no deterministic seed.
+- A reseed failure (every boot, and after the 64-request window) latches,
+  zeroizes the DRBG state and refuses the same operations. Verification
+  continues.
+- The state is reported through a status command and the non-approved service
+  indicator. A reset is required to retry; no infinite retry loop.
+- Rationale: LMS signing needs an approved RBG (`LMS_XMSS.md:233-234`), and
+  the firmware's no-fallback rule is explicit (`drbg_manager.hpp:10-14`).
+
+### 12.5 Custody share locations and restore procedure (3-of-5)
+
+**Proposal:**
+
+- Five Shamir shares, one custodian each, at most one share per site or legal
+  entity, at least three distinct jurisdictions or an equivalent separation.
+- Offline media only (HSM-backed tokens or sealed smartcards), each share
+  encrypted under a custodian-held factor; no cloud copy of a share.
+- Custodian replacement and share rotation are documented ceremonies; a share
+  commitment can be checked without reconstructing the secret.
+- Restore: three custodians plus an independent witness; verify the ceremony
+  transcript and the backup's recorded floor; unwrap in an HSM or a dedicated
+  offline provisioning station, never a general-purpose laptop; refuse any
+  restore below the device floor; provision the device; append the audit
+  record; re-seal the shares; destroy the plaintext.
+- Rehearse at least annually into a scratch device and time the procedure.
+- Losing two shares is survivable; losing three makes the backup
+  unrecoverable - record that consequence.
+
+### 12.6 External interface: hybrid X25519 + ML-KEM session KDF
+
+**Owner resolution (5):** X25519 does not belong in PQCore (no third-party
+crypto in library crates, and no X25519 in the approved set). The hybrid
+session is implemented in the **firmware transport layer** with a vetted,
+audited X25519 implementation that carries its own constant-time evidence,
+**outside the FIPS boundary**. The exact implementation choice is
+**owner sign-off required**. The hybrid KDF stays as recorded below.
+
+**Proposal** (the protocol details are still owner-reviewable; this is the
+minimum specification an implementer needs):
+
+```text
+DOMAIN = ASCII "PQFW/hybrid/v1"
+LP(x)  = u16_be(len(x)) || x
+
+Inputs per session:
+  eph_pk_A, eph_pk_B   X25519 ephemeral public keys (32 B each)
+  mlkem_ek (1184 B), mlkem_ct (1088 B)   via pqcore_mlkem768_*
+  nonce_A, nonce_B     fresh 32-byte nonces
+  pk_device           device static public key (from the attestation cert)
+
+Transcript:
+  T = SHA3-256(DOMAIN || LP(eph_pk_A) || LP(eph_pk_B) ||
+               LP(mlkem_ek) || LP(mlkem_ct) ||
+               LP(nonce_A) || LP(nonce_B) || LP(pk_device))
+
+Shared secrets:
+  ss_X = X25519(eph_sk_self, eph_pk_peer)     32 B; abort if all zero
+  ss_K = ML-KEM-768 shared secret              32 B
+
+Combiner:
+  PRK = HKDF-Extract(salt = T, IKM = ss_K || ss_X)      // fixed order
+  OKM = HKDF-Expand(PRK, info = LABEL || T, 32)
+  LABEL = "PQFW/fw/v1/session/hybrid"
+
+Confirmation:
+  mac_A = HMAC-SHA-256(OKM, "A" || T); mac_B = HMAC-SHA-256(OKM, "B" || T)
+```
+
+Rejection rules: abort on an all-zero X25519 output (low-order point), any
+length mismatch, a missing ML-KEM half, or a replayed transcript (fresh nonces
+are mandatory). There is no fallback to a single KEM. Device authentication is
+a separate step: an attestation quote over `T` costs one stateful attestation
+leaf **per session**, so the recommended shape is to attest a per-boot static
+key once and authenticate sessions under it.
+
+### 12.7 External interface: secure-element command set
+
+**Owner resolution (4):** the default design is a **SPI** tamper-resistant
+secure element with **mutual authentication** using a device-unique
+**symmetric** key provisioned in OTP and an **HMAC challenge-response** - not
+certificate-based. No part is purchased yet, so this is **owner sign-off
+required** (procurement).
+
+**Proposal** (the exact part is still open):
+
+| Command | Input | Output | Rules |
+| --- | --- | --- | --- |
+| `AUTH_INIT` | host nonce (16 B) | SE nonce (16 B) | opens a session |
+| `AUTH_FINISH` | MAC over the transcript | ok + session id | mutual authentication; failure is fatal |
+| `COUNTER_READ` | - | u64 value + MAC | MAC covers value and session |
+| `COUNTER_ADVANCE_TO` | u64 target | new value + MAC | refuse target < current; refuse target > current + plausibility window |
+| `SE_ATTEST` | nonce | signed {SE id, counter, health, wear} | optional; needs an SE identity key |
+| `SE_STATUS` | - | health, wear, version | |
+
+There is **no reset and no decrement command**. Failure behavior: any timeout,
+CRC error or MAC mismatch fails closed (no signing, latch), and the firmware
+never accepts an unauthenticated counter value. The SE identity must be
+authenticated by the SoC, otherwise a fake SE can replay a lower counter.
+
+## 13. Engineering resolutions (2026-12-23, owner may override)
+
+| # | Resolution | Consequence here |
+| ---: | --- | --- |
+| 1 | Attestation key `h = 10`, one page per 10,000 signatures of quota | K5 tree height is fixed; quota 4 pages |
+| 2 | Arena 256 pages; split boot 8, attestation 4, signing 48 × 4, spare 52 | The attestation quota fits |
+| 3 | On-device signing only to `h = 20`; `h = 25` verify-only | The key inventory's signing sets are bounded |
+| 4 | SE: SPI, HMAC mutual auth with an OTP symmetric key, not certificate-based; **owner sign-off required** (procurement) | §12.7 updated |
+| 5 | X25519 in the firmware transport layer, vetted audited implementation with CT evidence, outside the FIPS boundary; **owner sign-off required** for the exact implementation | §12.6 updated |
+| 6 | PUF `R`/`B` measured per device at provisioning, stored in OTP | §12.1 updated |
+| 7 | Wear counters in the SSE; firmware reads and reports | No firmware-owned quota counters |
+| 8 | One `otp_map` module owns OTP; PQFoundry provisions it; terminal exhausted record kept, secrets erased | §5.3 retention clarified |
+| 9 | At most four OTP-floored stateful keys; block sizes fit 256 B each; four keys + 144 B = 1,168 B | OTP budget bounded |
+| 10 | BDS charging `U = 3` | Wear arithmetic unchanged in total |
+
+Still needing owner sign-off: the secure-element part, the exact X25519
+implementation, the PUF measurement procedure and the custody operational
+details.
+
+## 14. Non-claims
 
 No hardware has been tested; no PUF, OTP, tamper or side-channel behaviour has
 been measured. No FIPS 140-3, CC, EUCC or MISRA compliance is claimed. The
