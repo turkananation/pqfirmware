@@ -74,6 +74,7 @@ void test_fi_counter_corruption();
 void test_pqcore_binding_fail_closed();
 void test_pqcore_image_boot();
 void test_pqcore_pct_and_cast();
+void test_pqcore_key_service();
 void test_pqcore_lms_routing();
 // rv32 secure boot vector
 void test_rv32_signed_image_vector();
@@ -106,6 +107,8 @@ void test_accelerator();
 void test_simd_backend_selection();
 // key vault and PQCore crypto backend
 void test_crypto_backend_and_vault();
+// key service commands (keygen/sign/verify/export-public/kem/release)
+void test_key_service_commands();
 // firmware <-> RTL co-simulation (live only in the verilator target)
 void test_verilator_cosim();
 
@@ -181,6 +184,7 @@ int main() {
   test_pqcore_binding_fail_closed();
   test_pqcore_image_boot();
   test_pqcore_pct_and_cast();
+  test_pqcore_key_service();
   test_pqcore_lms_routing();
 
   test_rv32_signed_image_vector();
@@ -213,6 +217,8 @@ int main() {
   test_simd_backend_selection();
 
   test_crypto_backend_and_vault();
+
+  test_key_service_commands();
 
   test_verilator_cosim();
 

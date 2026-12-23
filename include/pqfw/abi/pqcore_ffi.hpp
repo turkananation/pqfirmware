@@ -79,6 +79,11 @@ inline constexpr u32 kPqcoreMldsa87PublicKeyBytes = 2592;
 inline constexpr u32 kPqcoreMldsa87SecretKeyBytes = 4896;
 inline constexpr u32 kPqcoreMldsa87SignatureBytes = 4627;
 
+// SLH-DSA-SHA2-128f parameter sizes.
+inline constexpr u32 kPqcoreSlhdsa128fPublicKeyBytes = 32;
+inline constexpr u32 kPqcoreSlhdsa128fSecretKeyBytes = 64;
+inline constexpr u32 kPqcoreSlhdsa128fSignatureBytes = 17088;
+
 // Error value returned by every C entry point.
 struct PqcoreError {
   i32 code;
@@ -138,6 +143,17 @@ PqcoreError pqcore_module_random_bytes(PqcoreModule handle, u8* out,
                                         PqcoreServiceOutput* service_out);
 PqcoreError pqcore_module_zeroize(PqcoreModule handle);
 PqcoreError pqcore_module_last_error(PqcoreModule handle, PqcoreError* out);
+PqcoreError pqcore_mldsa44_keygen(PqcoreModule handle, PqcoreBuffer public_key_out,
+                                  PqcoreBuffer secret_key_out,
+                                  PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mldsa44_sign(PqcoreModule handle, PqcoreConstBuffer secret_key,
+                                PqcoreConstBuffer message, PqcoreConstBuffer context,
+                                PqcoreBuffer signature_out,
+                                PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mldsa44_verify(PqcoreModule handle, PqcoreConstBuffer public_key,
+                                  PqcoreConstBuffer message, PqcoreConstBuffer context,
+                                  PqcoreConstBuffer signature,
+                                  PqcoreServiceOutput* service_out);
 PqcoreError pqcore_mldsa65_keygen(PqcoreModule handle, PqcoreBuffer public_key_out,
                                   PqcoreBuffer secret_key_out,
                                   PqcoreServiceOutput* service_out);
@@ -168,6 +184,20 @@ PqcoreError pqcore_hss_verify(PqcoreModule handle, PqcoreConstBuffer public_key,
                               PqcoreServiceOutput* service_out);
 PqcoreError pqcore_hss_public_key_levels(const u8* public_key, u32 public_key_len,
                                          u32* levels_out);
+PqcoreError pqcore_mlkem512_keygen(PqcoreModule handle,
+                                   PqcoreBuffer encapsulation_key_out,
+                                   PqcoreBuffer decapsulation_key_out,
+                                   PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mlkem512_encaps(PqcoreModule handle,
+                                   PqcoreConstBuffer encapsulation_key,
+                                   PqcoreBuffer ciphertext_out,
+                                   PqcoreBuffer shared_secret_out,
+                                   PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mlkem512_decaps(PqcoreModule handle,
+                                   PqcoreConstBuffer decapsulation_key,
+                                   PqcoreConstBuffer ciphertext,
+                                   PqcoreBuffer shared_secret_out,
+                                   PqcoreServiceOutput* service_out);
 PqcoreError pqcore_mlkem768_keygen(PqcoreModule handle,
                                    PqcoreBuffer encapsulation_key_out,
                                    PqcoreBuffer decapsulation_key_out,
@@ -182,6 +212,36 @@ PqcoreError pqcore_mlkem768_decaps(PqcoreModule handle,
                                    PqcoreConstBuffer ciphertext,
                                    PqcoreBuffer shared_secret_out,
                                    PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mlkem1024_keygen(PqcoreModule handle,
+                                    PqcoreBuffer encapsulation_key_out,
+                                    PqcoreBuffer decapsulation_key_out,
+                                    PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mlkem1024_encaps(PqcoreModule handle,
+                                    PqcoreConstBuffer encapsulation_key,
+                                    PqcoreBuffer ciphertext_out,
+                                    PqcoreBuffer shared_secret_out,
+                                    PqcoreServiceOutput* service_out);
+PqcoreError pqcore_mlkem1024_decaps(PqcoreModule handle,
+                                    PqcoreConstBuffer decapsulation_key,
+                                    PqcoreConstBuffer ciphertext,
+                                    PqcoreBuffer shared_secret_out,
+                                    PqcoreServiceOutput* service_out);
+PqcoreError pqcore_slhdsa128f_keygen(PqcoreModule handle,
+                                     PqcoreBuffer public_key_out,
+                                     PqcoreBuffer secret_key_out,
+                                     PqcoreServiceOutput* service_out);
+PqcoreError pqcore_slhdsa128f_sign(PqcoreModule handle,
+                                   PqcoreConstBuffer secret_key,
+                                   PqcoreConstBuffer message,
+                                   PqcoreConstBuffer context,
+                                   PqcoreBuffer signature_out,
+                                   PqcoreServiceOutput* service_out);
+PqcoreError pqcore_slhdsa128f_verify(PqcoreModule handle,
+                                     PqcoreConstBuffer public_key,
+                                     PqcoreConstBuffer message,
+                                     PqcoreConstBuffer context,
+                                     PqcoreConstBuffer signature,
+                                     PqcoreServiceOutput* service_out);
 }
 
 // The engine is injected as a table of function pointers so firmware and
@@ -202,15 +262,27 @@ struct PqcoreEngineApi {
   decltype(&pqcore_module_random_bytes) module_random_bytes;
   decltype(&pqcore_module_zeroize) module_zeroize;
   decltype(&pqcore_module_last_error) module_last_error;
+  decltype(&pqcore_mldsa44_keygen) mldsa44_keygen;
+  decltype(&pqcore_mldsa44_sign) mldsa44_sign;
+  decltype(&pqcore_mldsa44_verify) mldsa44_verify;
   decltype(&pqcore_mldsa65_keygen) mldsa65_keygen;
   decltype(&pqcore_mldsa65_sign) mldsa65_sign;
   decltype(&pqcore_mldsa65_verify) mldsa65_verify;
   decltype(&pqcore_mldsa87_keygen) mldsa87_keygen;
   decltype(&pqcore_mldsa87_sign) mldsa87_sign;
   decltype(&pqcore_mldsa87_verify) mldsa87_verify;
+  decltype(&pqcore_mlkem512_keygen) mlkem512_keygen;
+  decltype(&pqcore_mlkem512_encaps) mlkem512_encaps;
+  decltype(&pqcore_mlkem512_decaps) mlkem512_decaps;
   decltype(&pqcore_mlkem768_keygen) mlkem768_keygen;
   decltype(&pqcore_mlkem768_encaps) mlkem768_encaps;
   decltype(&pqcore_mlkem768_decaps) mlkem768_decaps;
+  decltype(&pqcore_mlkem1024_keygen) mlkem1024_keygen;
+  decltype(&pqcore_mlkem1024_encaps) mlkem1024_encaps;
+  decltype(&pqcore_mlkem1024_decaps) mlkem1024_decaps;
+  decltype(&pqcore_slhdsa128f_keygen) slhdsa128f_keygen;
+  decltype(&pqcore_slhdsa128f_sign) slhdsa128f_sign;
+  decltype(&pqcore_slhdsa128f_verify) slhdsa128f_verify;
   decltype(&pqcore_lms_verify) lms_verify;
   decltype(&pqcore_hss_verify) hss_verify;
   decltype(&pqcore_hss_public_key_levels) hss_public_key_levels;
@@ -327,6 +399,12 @@ static_assert(kPqcoreMldsa87SecretKeyBytes == PQCORE_MLDSA87_SECRET_KEY_BYTES,
               "ML-DSA-87 sk drift");
 static_assert(kPqcoreMldsa87SignatureBytes == PQCORE_MLDSA87_SIGNATURE_BYTES,
               "ML-DSA-87 sig drift");
+static_assert(kPqcoreSlhdsa128fPublicKeyBytes == SLHDSA128F_PUBLIC_KEY_BYTES,
+              "SLH-DSA-128f pk drift");
+static_assert(kPqcoreSlhdsa128fSecretKeyBytes == SLHDSA128F_SECRET_KEY_BYTES,
+              "SLH-DSA-128f sk drift");
+static_assert(kPqcoreSlhdsa128fSignatureBytes == SLHDSA128F_SIGNATURE_BYTES,
+              "SLH-DSA-128f sig drift");
 static_assert(sizeof(PqcoreError) == sizeof(pqcore_error_t), "pqcore_error_t size drift");
 static_assert(offsetof(PqcoreError, code) == offsetof(pqcore_error_t, code),
               "pqcore_error_t.code drift");

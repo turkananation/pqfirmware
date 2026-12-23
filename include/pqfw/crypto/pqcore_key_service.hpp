@@ -5,22 +5,51 @@
 //
 // KeyVault owns the secret key material. It never hands out raw pointers: a
 // caller gets a 32-bit handle that indexes a KeySlotTable entry and a bounded
-// vault slot. The vault storage is a member, so its owner places the object
-// (the firmware image places it in the CSP region; the linker reserves it).
+// slice of the CSP storage the owner supplied. The secret storage is passed in
+// as a span so the firmware can place it in the linker's CSP region while the
+// vault metadata stays in ordinary RAM; `kStorageBytes` is checked against the
+// configured CSP region at compile time.
 //
-// PqcoreKeyService routes ML-DSA-65 keygen/sign/verify through the engine
-// table. Request/response layouts (little-endian lengths are the span sizes):
-//   kMlDsa65Keygen  in: empty
-//                   out: handle u32 || public key (1952 B)
-//   kMlDsa65Sign    in: handle u32 || message
-//                   out: signature (3309 B)
-//   kMlDsa65Verify  in: public key (1952 B) || signature (3309 B) || message
-//                   out: one status byte (0 verified)
-// The secret key is written straight into the vault and the temporary buffer
-// is zeroized before returning, on success and on every error path.
+// PqcoreKeyService routes every ML-DSA / ML-KEM / SLH-DSA operation that the
+// PQCore C ABI actually exports, plus key management, through the engine
+// table. Request/response layouts (little-endian, lengths are span sizes):
 //
-// ML-KEM-768 and ML-DSA-87 return kUnsupported until their secret-use policy
-// (and a KEM shared-secret handoff) is designed; they are never approximated.
+//   ML-DSA keygen (44/65/87)      in: empty
+//                                out: handle u32 || public key
+//   ML-DSA sign (44/65/87)        in: handle u32 || message
+//                                out: signature
+//   ML-DSA verify (44/65/87)      in: public key || signature || message
+//                                out: one status byte (0 verified)
+//   ML-KEM keygen (512/768/1024)  in: empty
+//                                out: handle u32 || encapsulation key
+//   ML-KEM encaps (512/768/1024)  in: encapsulation key
+//                                out: handle u32 || ciphertext
+//   ML-KEM decaps (512/768/1024)  in: handle u32 || ciphertext
+//                                out: handle u32
+//   SLH-DSA-128f keygen          in: empty
+//                                out: handle u32 || public key
+//   SLH-DSA-128f sign            in: handle u32 || message
+//                                out: signature
+//   SLH-DSA-128f verify          in: public key || signature || message
+//                                out: one status byte (0 verified)
+//   kKeyExportPublic             in: handle u32
+//                                out: public key
+//   kKeyRelease                  in: handle u32
+//                                out: one status byte
+//
+// Secret keys, decapsulation keys and KEM shared secrets are written straight
+// into the vault and every temporary is zeroized before returning, on success
+// and on every error path. Only public data (public/encapsulation keys,
+// signatures, ciphertexts) is ever written to a caller buffer.
+//
+// LMS/HSS signing is not wired: PQCore's C ABI exports verification only, and
+// the HSS P0 key-reuse rule defers any stateful signing service until the
+// remediation lands. FN-DSA and HQC exist in PQCore only as Rust crates with
+// no C ABI export, so they cannot be reached from firmware at all.
+//
+// Entropy is declared through the module before every randomized operation.
+// A refused declaration (or a PQCore entropy failure) latches the service,
+// zeroizes the vault and refuses every later request.
 
 #include <array>
 
@@ -39,14 +68,51 @@ enum class KeyKind : u32 {
   kMlDsa65 = 1,
   kMlDsa87 = 2,
   kMlKem768 = 3,
+  kSharedSecret = 4,
+  kMlDsa44 = 5,
+  kMlKem512 = 6,
+  kMlKem1024 = 7,
+  kSlhDsa128f = 8,
 };
 
+// Public-data bytes associated with a key kind (0 when it has none).
+constexpr usize public_key_bytes(KeyKind kind) noexcept {
+  switch (kind) {
+    case KeyKind::kMlDsa44:
+      return static_cast<usize>(abi::kPqcoreMldsa44PublicKeyBytes);
+    case KeyKind::kMlDsa65:
+      return static_cast<usize>(abi::kPqcoreMldsa65PublicKeyBytes);
+    case KeyKind::kMlDsa87:
+      return static_cast<usize>(abi::kPqcoreMldsa87PublicKeyBytes);
+    case KeyKind::kMlKem512:
+      return static_cast<usize>(abi::kPqcoreMlkem512EncapsulationKeyBytes);
+    case KeyKind::kMlKem768:
+      return static_cast<usize>(abi::kPqcoreMlkem768EncapsulationKeyBytes);
+    case KeyKind::kMlKem1024:
+      return static_cast<usize>(abi::kPqcoreMlkem1024EncapsulationKeyBytes);
+    case KeyKind::kSlhDsa128f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa128fPublicKeyBytes);
+    case KeyKind::kSharedSecret:
+      return 0U;
+  }
+  return 0U;
+}
+
+// Handle-indexed secret storage. `storage` is owned by the caller and is the
+// only place secret bytes live; the vault keeps lengths, kinds and handles.
 class KeyVault {
  public:
-  static constexpr usize kSlots = 4U;
-  static constexpr usize kMaxSecretBytes = 4896U;  // ML-DSA-87 secret key bound
+  // Three slots keep the storage inside the 16 KiB CSP region even when every
+  // slot holds an ML-DSA-87 secret key (3 * 4896 = 14,688 bytes).
+  static constexpr usize kSlots = 3U;
+  static constexpr usize kMaxSecretBytes = 4896U;  // ML-DSA-87 secret key
+  static constexpr usize kStorageBytes = kSlots * kMaxSecretBytes;
+  static_assert(kStorageBytes <= pqfw::kCspRegionBytes,
+                "key vault storage does not fit the CSP region");
 
-  explicit KeyVault(KeySlotTable& table) noexcept;
+  constexpr KeyVault(KeySlotTable& table, ByteSpan storage) noexcept
+      : table_(table), storage_(storage), handles_{}, lengths_{}, kinds_{},
+        used_{} {}
 
   KeyVault(const KeyVault&) = delete;
   KeyVault& operator=(const KeyVault&) = delete;
@@ -56,18 +122,27 @@ class KeyVault {
 
   [[nodiscard]] Result<u32> store(KeyKind kind, ConstByteSpan secret) noexcept;
   [[nodiscard]] Result<ConstByteSpan> secret(u32 handle) const noexcept;
+  [[nodiscard]] Result<KeyKind> kind(u32 handle) const noexcept;
   // Zeroizes the material, then retires and releases the table slot.
   [[nodiscard]] Result<void> release(u32 handle) noexcept;
   // Zeroizes every live slot (tamper/reset path).
   void zeroize_all() noexcept;
+  // zeroize_all(), then wipes the whole storage area and the metadata. Called
+  // at bring-up because .csp_ram is NOLOAD: it must never inherit bytes from a
+  // previous boot.
+  void scrub() noexcept;
 
   [[nodiscard]] usize live_slots() const noexcept;
+  [[nodiscard]] bool storage_bound() const noexcept {
+    return storage_.size() >= kStorageBytes;
+  }
 
  private:
   [[nodiscard]] Result<usize> slot_of(u32 handle) const noexcept;
+  [[nodiscard]] ByteSpan slot_bytes(usize slot) noexcept;
 
   KeySlotTable& table_;
-  std::array<std::array<u8, kMaxSecretBytes>, kSlots> secrets_;
+  ByteSpan storage_;
   std::array<u32, kSlots> handles_;
   std::array<u32, kSlots> lengths_;
   std::array<KeyKind, kSlots> kinds_;
@@ -76,8 +151,20 @@ class KeyVault {
 
 class PqcoreKeyService final : public ICryptoBackend {
  public:
-  PqcoreKeyService(const abi::PqcoreEngineApi& api,
-                      abi::PqcoreModule module, KeyVault& vault) noexcept;
+  // Largest public key of any bound algorithm (ML-DSA-87).
+  static constexpr usize kMaxPublicKeyBytes =
+      static_cast<usize>(abi::kPqcoreMldsa87PublicKeyBytes);
+
+  constexpr PqcoreKeyService() noexcept
+      : api_(nullptr), module_(0U), vault_(nullptr), entropy_class_(0U),
+        entropy_bits_(0U), public_keys_{}, public_lengths_{}, public_handles_{},
+        last_indicator_(0U), fault_latched_(false) {}
+
+  PqcoreKeyService(const abi::PqcoreEngineApi& api, abi::PqcoreModule module,
+                   KeyVault& vault) noexcept
+      : PqcoreKeyService() {
+    static_cast<void>(bind(api, module, vault));
+  }
 
   PqcoreKeyService(const PqcoreKeyService&) = delete;
   PqcoreKeyService& operator=(const PqcoreKeyService&) = delete;
@@ -85,22 +172,94 @@ class PqcoreKeyService final : public ICryptoBackend {
   PqcoreKeyService& operator=(PqcoreKeyService&&) = delete;
   ~PqcoreKeyService() = default;
 
+  // Binds the engine, module and vault. The entropy values are the
+  // integrator's attestation forwarded to the module before key generation.
+  [[nodiscard]] Result<void> bind(
+      const abi::PqcoreEngineApi& api, abi::PqcoreModule module, KeyVault& vault,
+      u8 entropy_class = abi::kPqcoreEntropyClassOsCsprng,
+      u16 entropy_bits = 256U) noexcept;
+
   [[nodiscard]] Result<void> execute(ServiceId id, ConstByteSpan in,
                                     ByteSpan out, u32& written) noexcept override;
+
+  // Zeroizes the vault and drops every stored public key (reset path).
+  void zeroize_all() noexcept;
 
   [[nodiscard]] u32 last_indicator() const noexcept { return last_indicator_; }
   [[nodiscard]] bool fault_latched() const noexcept { return fault_latched_; }
 
  private:
-  [[nodiscard]] Result<void> mldsa65_keygen(ByteSpan out, u32& written) noexcept;
-  [[nodiscard]] Result<void> mldsa65_sign(ConstByteSpan in, ByteSpan out,
-                                         u32& written) noexcept;
-  [[nodiscard]] Result<void> mldsa65_verify(ConstByteSpan in, ByteSpan out,
-                                           u32& written) noexcept;
+  struct MldsaParams {
+    KeyKind kind;
+    u32 public_key_bytes;
+    u32 secret_key_bytes;
+    u32 signature_bytes;
+    decltype(&abi::pqcore_mldsa65_keygen) keygen;
+    decltype(&abi::pqcore_mldsa65_sign) sign;
+    decltype(&abi::pqcore_mldsa65_verify) verify;
+  };
 
-  const abi::PqcoreEngineApi& api_;
+  struct MlkemParams {
+    KeyKind kind;
+    u32 encapsulation_key_bytes;
+    u32 decapsulation_key_bytes;
+    u32 ciphertext_bytes;
+    decltype(&abi::pqcore_mlkem768_keygen) keygen;
+    decltype(&abi::pqcore_mlkem768_encaps) encaps;
+    decltype(&abi::pqcore_mlkem768_decaps) decaps;
+  };
+
+  struct SlhdsaParams {
+    u32 public_key_bytes;
+    u32 secret_key_bytes;
+    u32 signature_bytes;
+    decltype(&abi::pqcore_slhdsa128f_keygen) keygen;
+    decltype(&abi::pqcore_slhdsa128f_sign) sign;
+    decltype(&abi::pqcore_slhdsa128f_verify) verify;
+  };
+
+  [[nodiscard]] Result<void> declare_entropy() noexcept;
+  [[nodiscard]] Error record_error(Error error) noexcept;
+  [[nodiscard]] MldsaParams mldsa_params(KeyKind kind) const noexcept;
+  [[nodiscard]] MlkemParams mlkem_params(KeyKind kind) const noexcept;
+  [[nodiscard]] SlhdsaParams slhdsa_params() const noexcept;
+
+  [[nodiscard]] Result<void> mldsa_keygen(KeyKind kind, ByteSpan out,
+                                          u32& written) noexcept;
+  [[nodiscard]] Result<void> mldsa_sign(KeyKind kind, ConstByteSpan in,
+                                        ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> mldsa_verify(KeyKind kind, ConstByteSpan in,
+                                          ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> mlkem_keygen(KeyKind kind, ByteSpan out,
+                                          u32& written) noexcept;
+  [[nodiscard]] Result<void> mlkem_encaps(KeyKind kind, ConstByteSpan in,
+                                          ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> mlkem_decaps(KeyKind kind, ConstByteSpan in,
+                                          ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_keygen(ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_sign(ConstByteSpan in, ByteSpan out,
+                                         u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_verify(ConstByteSpan in, ByteSpan out,
+                                           u32& written) noexcept;
+  [[nodiscard]] Result<void> key_export_public(ConstByteSpan in, ByteSpan out,
+                                               u32& written) noexcept;
+  [[nodiscard]] Result<void> key_release(ConstByteSpan in, ByteSpan out,
+                                         u32& written) noexcept;
+
+  [[nodiscard]] Result<void> store_public_key(u32 handle, KeyKind kind,
+                                              ConstByteSpan public_key) noexcept;
+  [[nodiscard]] Result<ConstByteSpan> public_key(u32 handle) const noexcept;
+  void release_public_key(u32 handle) noexcept;
+
+  const abi::PqcoreEngineApi* api_;
   abi::PqcoreModule module_;
-  KeyVault& vault_;
+  KeyVault* vault_;
+  u8 entropy_class_;
+  u16 entropy_bits_;
+  std::array<std::array<u8, kMaxPublicKeyBytes>, KeyVault::kSlots>
+      public_keys_;
+  std::array<u32, KeyVault::kSlots> public_lengths_;
+  std::array<u32, KeyVault::kSlots> public_handles_;
   u32 last_indicator_;
   bool fault_latched_;
 };

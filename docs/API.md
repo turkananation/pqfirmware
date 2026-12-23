@@ -180,6 +180,8 @@ cryptographic boundary stays in `pqcore-module`; this layer calls it through
 | `DrbgManager` | `initialize`, `generate`, `request_reseed`, `is_latched`, counters | `kReseedInterval = 64`, `kSeedBytes = 48`; any failure latches and later calls return `kFaultLatched` |
 | `EntropySourceDeclaration` | - | Integrator declaration (`source_class`, `assessed_min_entropy_bits`), not an entropy assessment |
 | `KeySlotTable` | `allocate`, `retire`, `release`, `lookup` | One-based handles, `Free -> Active -> Retired`, `kSlots = kMaxKeySlots` (8) |
+| `KeyVault` | `store`, `secret`, `kind`, `release`, `zeroize_all`, `live_slots` | Secret bytes live only in caller-supplied CSP storage (3 slots x 4896 B, checked against the 16 KiB CSP region); handles index them; `kind` is the typed algorithm of a handle |
+| `PqcoreKeyService` | `bind`, `execute`, `zeroize_all`, `fault_latched` | ML-DSA 44/65/87 keygen/sign/verify, ML-KEM 512/768/1024 keygen/encaps/decaps, SLH-DSA-128f keygen/sign/verify and key export/release over vault handles; entropy declared per randomized op and latched on failure |
 | `NvmJournal` | `initialize`, `provision`, `reserve`, `commit`, `abort`, `advance_floor` | Two-slot authenticated journal, `kRecordBytes = 384`, `kFloorBlockSize = 1024`; `ReservationToken` is move-only |
 | `LmsStateStore` | `initialize`, `reserve_next`, `burn`, `commit`, `abort` | 16-byte self-describing record; a torn record retires the store |
 | `IJournalMac` | `compute(key_handle, data, out)` | Production binding is PQCore HMAC-SHA-256; the test MAC is explicitly not cryptographic |
@@ -420,13 +422,14 @@ fault response wiring, and the C entry points a BSP startup calls.
 
 | Type / entry point | Main operations | Notes |
 | --- | --- | --- |
-| `CommandSession` | `configure`, `initialize`, `feed`, `feed_bytes`, `responses`, `router`, `decoder` | Built-ins: echo `0x0001`, version `0x0002`, quote `0x0003`; static storage, configured once |
-| `SessionConfig` | - | Engine table, module handle, signer hooks, measured image and SVN |
+| `CommandSession` | `configure`, `initialize`, `feed`, `feed_bytes`, `responses`, `router`, `decoder`, `zeroize_secrets` | Built-ins: echo `0x0001`, version `0x0002`, quote `0x0003`, key service `0x0010`-`0x0016`; static storage, configured once |
+| `SessionConfig` | - | Engine table, module handle, signer hooks, measured image and SVN, optional key service and key vault |
+| `KeyServiceCommands` | `bind`, `register_commands`, `zeroize_all`, `handle_command` | Keygen/sign/verify/export-public/KEM/release over vault handles; secrets never cross the command boundary |
 | `AttestationService`, `QuoteSignerHooks`, `FunctionSigner` | `bind`, `handle`, `handle_command`, `register_attestation_command` | Sealed log, 32-byte nonce, one quote per boot |
 | `ZeroizeFaultResponder` | `add_key_slot`, `request_zeroize`, `request_reset`, counters | RAM regions first, key slots retired only after the walk verified |
 | `TamperMonitor` | `poll() -> FaultAction`, `events` | Tamper source -> CFI-guarded `FaultHandler` |
 | `pqfw_app_main`, `pqfw_app_verify_image`, `pqfw_app_trap_dispatch`, `pqfw_app_entropy_check` | C entry points | Defined in `src/app/main_loop.cpp` |
-| `pqfw_app_transport_init`, `pqfw_app_transport_feed`, `pqfw_app_transport_responses` | C entry points | Defined in `src/app/command_session.cpp` |
+| `pqfw_app_transport_init`, `pqfw_app_transport_feed`, `pqfw_app_transport_responses`, `pqfw_app_transport_zeroize` | C entry points | Defined in `src/app/command_session.cpp` |
 
 Error model: `Result<T>` internally; the C entry points return `int` pass
 codes (0 on success, otherwise the `pqfw::Error` value) or the command result.
@@ -471,7 +474,8 @@ PQFW_CHECK(session.responses() == 1U);
 ```
 
 The full request/response flow (echo, version, quote, unknown command,
-corrupted CRC, second quote) is in `tests/unit/test_transport.cpp`.
+corrupted CRC, second quote) is in `tests/unit/test_transport.cpp`; the key
+service commands are in `tests/unit/test_key_service.cpp`.
 
 ---
 
