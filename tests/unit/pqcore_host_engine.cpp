@@ -79,8 +79,12 @@ Result<void> bring_up_operational_module() noexcept {
     (void)api.module_destroy(module);
     return Error::kEntropyFailure;
   }
+  // The host test runs on a real OS CSPRNG. pqcore refuses a TestMock
+  // declaration for key generation unless pqcore itself is built with its
+  // internal `test-entropy` feature, which `pqcore-ffi` does not forward;
+  // pqcore's own C ABI tests declare OS_CSPRNG for the same reason.
   error = api.module_declare_entropy_source(
-      module, abi::kPqcoreEntropyClassTestMock, 256U);
+      module, abi::kPqcoreEntropyClassOsCsprng, 256U);
   if (error.code != abi::kPqcoreOk) {
     (void)api.module_destroy(module);
     return Error::kEntropyFailure;
