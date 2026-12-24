@@ -39,7 +39,8 @@ QEMU_OP_RE = re.compile(
     r"^stack op (.+): 0x([0-9A-Fa-f]+) bytes "
     r"(?:\(depth 0x[0-9A-Fa-f]+\)|status 0x[0-9A-Fa-f]+)$", re.M)
 WHOLE_BOOT_RE = re.compile(
-    r"^stack high-water: 0x([0-9A-Fa-f]+) of (\d+) bytes$", re.M)
+    r"^stack high-water: 0x([0-9A-Fa-f]+) of "
+    r"(?:0x([0-9A-Fa-f]+)|(\d+)) bytes$", re.M)
 
 
 def parse_host_table(output):
@@ -147,7 +148,7 @@ def render(results):
 
 
 def self_test(growth_limit):
-    """Proves the gate rejects each failure class it claims to reject."""
+    """Proves the parser and gate reject each failure class they claim to."""
     cases = [
         # (name, baseline, expected over-budget, measured, expected pass)
         ("within budget and baseline",
@@ -180,11 +181,23 @@ def self_test(growth_limit):
         if result["passed"] != expected_pass:
             failures.append(f"{name}: expected pass={expected_pass}, "
                             f"got {result['passed']} ({result['problems']})")
+    parser_cases = [
+        ("stack high-water: 0x0000b624 of 0x00050000 bytes\n", 46628),
+        ("stack high-water: 0x0000b624 of 327680 bytes\n", 46628),
+        ("stack high-water: 0x0000b624 of 65536 bytes\n", 46628),
+    ]
+    for text, expected in parser_cases:
+        parsed = parse_qemu(text)
+        if parsed.get("whole-boot") != expected:
+            failures.append(
+                f"whole-boot parse {text.strip()!r}: expected {expected}, "
+                f"got {parsed.get('whole-boot')}")
     if failures:
         for failure in failures:
             print(f"measure-budget self-test FAIL: {failure}")
         return 1
-    print(f"measure-budget self-test: PASS ({len(cases)} cases)")
+    print(f"measure-budget self-test: PASS ({len(cases)} gate cases, "
+          f"{len(parser_cases)} parser cases)")
     return 0
 
 

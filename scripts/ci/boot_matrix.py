@@ -7,8 +7,11 @@ target, keeps the full console log, and:
   * requires exit code 0,
   * requires every listed boot line to appear verbatim,
   * forbids every listed failure pattern,
-  * parses the stack high-water when the platform prints one and fails if it
-    exceeds the 64 KiB budget,
+  * parses the stack high-water and budget when the platform prints one,
+    requiring the declared budget to match the platform row in
+    config/stack_budgets.txt (via the manifest checked by
+    scripts/gen_stack_budget.py --check) and failing if the high-water
+    exceeds it,
   * resolves the signature-algorithm x case matrix: a cell is either backed by
     an asserted line or recorded as not applicable with its reason (and where
     the case is covered instead).
@@ -32,7 +35,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
-STACK_RE = re.compile(r"stack high-water:\s*0x([0-9A-Fa-f]+)\s+of\s+(\d+)\s+bytes")
+STACK_RE = re.compile(
+    r"stack high-water:\s*0x([0-9A-Fa-f]+)\s+of\s+"
+    r"(?:0x([0-9A-Fa-f]+)|(\d+))\s+bytes")
 
 
 def evaluate(platform, spec, log, code, budget):
@@ -52,10 +57,13 @@ def evaluate(platform, spec, log, code, budget):
     if spec.get("stack_high_water"):
         match = STACK_RE.search(log)
         if match is None:
-            failures.append("no 'stack high-water: 0x.. of .. bytes' line")
+            failures.append(
+                "no 'stack high-water: 0x.. of 0x.. or decimal bytes' line")
         else:
             stack = int(match.group(1), 16)
-            declared = int(match.group(2))
+            declared = (int(match.group(2), 16)
+                        if match.group(2) is not None
+                        else int(match.group(3)))
             if declared != budget:
                 failures.append(
                     f"image reports a {declared}-byte budget, expected {budget}")
@@ -154,13 +162,15 @@ def main(argv):
     results = []
     for name in selected:
         spec = platforms[name]
+        if "budget_bytes" not in spec:
+            parser.error(f"platform {name} has no budget_bytes in the manifest")
         print(f"boot-matrix: {name} -> make -f Makefile.pqfw {spec['target']}")
         code, log = common.run(
             ["make", "-f", "Makefile.pqfw", spec["target"]],
             args.artifact_dir / f"{name}.log",
             timeout=args.timeout,
         )
-        result = evaluate(name, spec, log, code, manifest["budget_bytes"])
+        result = evaluate(name, spec, log, code, spec["budget_bytes"])
         common.write_json(args.artifact_dir / f"{name}.json", result)
         results.append(result)
         print(f"boot-matrix: {name}: {'PASS' if result['passed'] else 'FAIL'}")

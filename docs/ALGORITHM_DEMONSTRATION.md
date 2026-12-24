@@ -509,7 +509,7 @@ are always marked non-approved (never described as approved).
 | ML-DSA | 87 | verify | table | 47,236 | 47,512 | runs |
 | ML-DSA | 87 | verify (tampered signature) | table | 40,360 | 40,512 | runs |
 | SLH-DSA | SHA2-128f | keygen | table | 7,464 | 8,080 | runs |
-| SLH-DSA | SHA2-128f | sign | table | 77,880 | 78,608 | over budget |
+| SLH-DSA | SHA2-128f | sign | table | 62,376 | 63,184 | over budget |
 | SLH-DSA | SHA2-128f | verify | table | 21,784 | 22,272 | runs |
 | SLH-DSA | SHA2-128f | verify (tampered signature) | table | 21,784 | 22,272 | runs |
 | FN-DSA | 512 | keygen | shim only | 291,972 | 292,512 | over budget |
@@ -596,7 +596,7 @@ What cannot run, and why (measured need on RV32 / RV64):
 | ML-DSA-44 sign | 188,180 / 188,536 | 2.9x |
 | ML-DSA-65 sign | 190,564 / 190,936 | 2.9x |
 | ML-DSA-87 sign | 192,804 / 193,240 | 2.9x |
-| SLH-DSA-128f sign | 77,880 / 78,608 | 1.2x |
+| SLH-DSA-128f sign | 62,376 / 63,184 | 1.0x (guard need+margin exceeds 64 KiB floor) |
 | FN-DSA-512 keygen | 291,972 / 292,512 | 4.5x |
 | FN-DSA-512 sign | 178,988 / 179,496 | 2.7x |
 | FN-DSA-1024 keygen | 296,068 / 296,608 | 4.5x |

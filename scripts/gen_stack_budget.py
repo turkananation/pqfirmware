@@ -19,6 +19,7 @@ reads it for --platform. No build step may define a budget anywhere else.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -174,6 +175,40 @@ def check(platforms: list[Platform]) -> list[str]:
             problems.append(
                 f"{measure}: _stack_measure_size = {value}, expected "
                 f"{MEASURE_STACK_BYTES} (instrumentation only)")
+
+    problems.extend(check_ci_budgets(platforms))
+    return problems
+
+
+def check_ci_budgets(platforms: list[Platform]) -> list[str]:
+    """The CI boot and measurement manifests must declare the same table."""
+    problems: list[str] = []
+    expected = {p.name: p.budget for p in platforms}
+
+    boot_path = REPO_ROOT / "scripts" / "ci" / "boot_matrix.json"
+    boot = json.loads(boot_path.read_text(encoding="utf-8"))
+    if "budget_bytes" in boot:
+        problems.append(
+            f"{boot_path}: top-level budget_bytes is ambiguous; declare "
+            "budget_bytes per platform")
+    for name, spec in boot.get("platforms", {}).items():
+        if name not in expected:
+            problems.append(f"{boot_path}: unknown platform {name!r}")
+        elif spec.get("budget_bytes") != expected[name]:
+            problems.append(
+                f"{boot_path}: {name} budget_bytes is "
+                f"{spec.get('budget_bytes')}, table says {expected[name]}")
+
+    table_path = REPO_ROOT / "scripts" / "ci" / "stack_budget.json"
+    table = json.loads(table_path.read_text(encoding="utf-8"))
+    for name, spec in table.get("platforms", {}).items():
+        if name not in expected:
+            problems.append(f"{table_path}: unknown platform {name!r}")
+        elif spec.get("declared_budget_bytes") != expected[name]:
+            problems.append(
+                f"{table_path}: {name} declared_budget_bytes is "
+                f"{spec.get('declared_budget_bytes')}, table says "
+                f"{expected[name]}")
     return problems
 
 

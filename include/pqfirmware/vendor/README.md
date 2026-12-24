@@ -3,16 +3,17 @@
 `pqforge_hal_regs.hpp` is a **verbatim copy** of the generated C++ register
 header from the sibling `pqforge_hal` repository:
 
-- Source: `pqforge_hal/include/pqforge_hal_regs.hpp` at tag **`v0.2.0`**
-  (commit `4984197`)
+- Source: `pqforge_hal/include/pqforge_hal_regs.hpp` at commit
+  **`86799c4c29104966d7c4f47a9ef9b7bcf7b07ae2`**
 - Source schema: `pqforge_hal/register_schema.toml`, `schema_version = 1`
 - SHA-256 of the vendored header:
-  `4b466746e0f3e93932ea7aeac3e207720c607b2a2e1c6f6de1f1d8c3e076411e`
+  `09c24b2f504b539fc52e8929e2bc07a2f2072fc253166633ad13d6345c1675d0`
 - SHA-256 of the schema at copy time:
-  `1e8006158408d8022145705c5a8518c11a396d242d816892a5c59ff5f2c10161`
+  `3a0800bc9bbd25b7aa0aa97d1cb32ee0d55cec046b3a66f6cb112aa9e665e5c8`
 
 The machine-readable record is [`PROVENANCE`](PROVENANCE); the sync script
-writes and checks it, including the source tag.
+writes and checks it, including the source commit SHA (an immutable identity
+that does not depend on local tags being fetched in CI).
 
 It is copied rather than included from the sibling repository so pqfirmware
 builds standalone. Do not edit it by hand. Re-sync with:
@@ -35,6 +36,6 @@ previously absent:
 
 Every existing register offset, window size, ring geometry, and block size is
 unchanged; the new registers occupy previously reserved words. That makes the
-change additive within ABI 1 rather than a major bump. The header is now
-vendored from the tagged `pqforge_hal` `v0.2.0` release, so it no longer tracks
-an uncommitted working tree.
+change additive within ABI 1 rather than a major bump. The header is vendored
+from `pqforge_hal` commit `86799c4c29104966d7c4f47a9ef9b7bcf7b07ae2`, so it
+does not track an uncommitted working tree.
