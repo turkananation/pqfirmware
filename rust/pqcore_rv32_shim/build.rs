@@ -43,7 +43,10 @@ fn main() {
         };
         if name == platform {
             selected = Some(budget.parse::<usize>().unwrap_or_else(|_| {
-                panic!("bad budget for {name} in {}: {budget}", table_path.display())
+                panic!(
+                    "bad budget for {name} in {}: {budget}",
+                    table_path.display()
+                )
             }));
         }
     }

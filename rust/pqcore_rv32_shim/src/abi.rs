@@ -36,7 +36,10 @@ pub struct PqcoreError {
 }
 
 impl PqcoreError {
-    pub const OK: Self = Self { code: PQCORE_OK, detail: 0 };
+    pub const OK: Self = Self {
+        code: PQCORE_OK,
+        detail: 0,
+    };
 
     pub const fn new(code: i32, detail: u32) -> Self {
         Self { code, detail }
@@ -76,7 +79,10 @@ pub struct PqcoreConstBuffer {
 /// The detail is PQCore's numeric error detail (a constant code), never
 /// key material.
 pub fn map_error(error: Error) -> PqcoreError {
-    PqcoreError { code: error.code().status(), detail: error.detail() }
+    PqcoreError {
+        code: error.code().status(),
+        detail: error.detail(),
+    }
 }
 
 /// Records the service output for one call.
@@ -120,10 +126,7 @@ pub unsafe fn input<'a>(buffer: PqcoreConstBuffer) -> Result<&'a [u8], PqcoreErr
 /// # Safety
 ///
 /// `buffer.data` must be valid for `buffer.len` writes when non-null.
-pub unsafe fn output<'a>(
-    buffer: PqcoreBuffer,
-    need: usize,
-) -> Result<&'a mut [u8], PqcoreError> {
+pub unsafe fn output<'a>(buffer: PqcoreBuffer, need: usize) -> Result<&'a mut [u8], PqcoreError> {
     if buffer.data.is_null() {
         return Err(PqcoreError::new(PQCORE_INVALID_ARGUMENT, 1));
     }

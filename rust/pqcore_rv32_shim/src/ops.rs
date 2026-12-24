@@ -15,13 +15,16 @@
 //! `pqfw_shim_*` names, are marked non-approved in their service output, and
 //! are never described as approved algorithms.
 
-use pqcore_fndsa::{FnDsa1024, FnDsa1024PublicKey, FnDsa1024Signature, FnDsa512, FnDsa512PublicKey, FnDsa512Signature};
+use pqcore_fndsa::{
+    FnDsa1024, FnDsa1024PublicKey, FnDsa1024Signature, FnDsa512, FnDsa512PublicKey,
+    FnDsa512Signature,
+};
 use pqcore_hash::{Sha256, Sha3_256};
-use pqcore_lms::hss;
 use pqcore_hqc::{
     Hqc128, Hqc128Ciphertext, Hqc128EncapsulationKey, Hqc192, Hqc192Ciphertext,
     Hqc192EncapsulationKey, Hqc256, Hqc256Ciphertext, Hqc256EncapsulationKey,
 };
+use pqcore_lms::hss;
 use pqcore_mldsa::{
     MlDsa44, MlDsa44PublicKey, MlDsa44Signature, MlDsa65, MlDsa65PublicKey, MlDsa65Signature,
     MlDsa87, MlDsa87PublicKey, MlDsa87Signature,
@@ -31,14 +34,12 @@ use pqcore_mlkem::{
     MlKem512EncapsulationKey, MlKem768, MlKem768Ciphertext, MlKem768EncapsulationKey,
 };
 use pqcore_secret::SecretBytes;
-use pqcore_slhdsa::{
-    SlhDsaSha2_128f, SlhDsaSha2_128fPublicKey, SlhDsaSha2_128fSignature,
-};
+use pqcore_slhdsa::{SlhDsaSha2_128f, SlhDsaSha2_128fPublicKey, SlhDsaSha2_128fSignature};
 use pqcore_types::traits::{Kem, Rbg, Signature};
 
 use crate::abi::{
-    input, map_error, output, set_service, write_out, PqcoreBuffer, PqcoreConstBuffer,
-    PqcoreError, PqcoreServiceOutput, PQCORE_INVALID_ARGUMENT, PQCORE_INVALID_LENGTH,
+    input, map_error, output, set_service, write_out, PqcoreBuffer, PqcoreConstBuffer, PqcoreError,
+    PqcoreServiceOutput, PQCORE_INVALID_ARGUMENT, PQCORE_INVALID_LENGTH,
 };
 use crate::rng::{zeroize_state, DrbgRbg};
 use crate::stack::{guard, need};
@@ -114,7 +115,16 @@ pub unsafe extern "C" fn pqcore_module_sha256(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, service_out, need::SHA256, sha256_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            service_out,
+            need::SHA256,
+            sha256_impl,
+        )
+    }
 }
 
 /// `pqcore_module_sha3_256`.
@@ -131,7 +141,16 @@ pub unsafe extern "C" fn pqcore_module_sha3_256(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, service_out, need::SHA3_256, sha3_256_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            service_out,
+            need::SHA3_256,
+            sha3_256_impl,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -291,119 +310,139 @@ macro_rules! signature_set {
             ) -> Result<(), PqcoreError> {
                 let pk = <$pk_ty>::from_bytes(pk_in).map_err(map_error)?;
                 let signature = <$sig_ty>::from_bytes(sig_in).map_err(map_error)?;
-                <$set as Signature>::verify(&pk, message, context, &signature)
-                    .map_err(map_error)
+                <$set as Signature>::verify(&pk, message, context, &signature).map_err(map_error)
             }
 
-        /// Key generation export: `(pk, sk)` to caller buffers.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_keygen(
-            _handle: u64,
-            public_key_out: PqcoreBuffer,
-            secret_key_out: PqcoreBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_keygen) {
-                return error;
-            }
-            // SAFETY: forwarded contract.
-            let public_key = match unsafe { output(public_key_out, $pk_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            // SAFETY: forwarded contract.
-            let secret_key = match unsafe { output(secret_key_out, $sk_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            match keygen(&mut DrbgRbg, public_key, secret_key) {
-                Ok(written) => {
-                    // SAFETY: `service_out` is null or valid for one write.
-                    unsafe { set_service(service_out, written) };
-                    PqcoreError::OK
+            /// Key generation export: `(pk, sk)` to caller buffers.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_keygen(
+                _handle: u64,
+                public_key_out: PqcoreBuffer,
+                secret_key_out: PqcoreBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_keygen) {
+                    return error;
                 }
-                Err(error) => error,
-            }
-        }
-
-        /// Signature export.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_sign(
-            _handle: u64,
-            secret_key: PqcoreConstBuffer,
-            message: PqcoreConstBuffer,
-            context: PqcoreConstBuffer,
-            signature_out: PqcoreBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_sign) {
-                return error;
-            }
-            // SAFETY: forwarded contract.
-            let sk = match unsafe { input(secret_key) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let msg = match unsafe { input(message) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let ctx = match unsafe { input(context) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let sig = match unsafe { output(signature_out, $sig_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            match sign(&mut DrbgRbg, sk, msg, ctx, sig) {
-                Ok(written) => {
-                    // SAFETY: `service_out` is null or valid for one write.
-                    unsafe { set_service(service_out, written) };
-                    PqcoreError::OK
+                // SAFETY: forwarded contract.
+                let public_key = match unsafe { output(public_key_out, $pk_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                // SAFETY: forwarded contract.
+                let secret_key = match unsafe { output(secret_key_out, $sk_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                match keygen(&mut DrbgRbg, public_key, secret_key) {
+                    Ok(written) => {
+                        // SAFETY: `service_out` is null or valid for one write.
+                        unsafe { set_service(service_out, written) };
+                        PqcoreError::OK
+                    }
+                    Err(error) => error,
                 }
-                Err(error) => error,
             }
-        }
 
-        /// Verification export.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_verify(
-            _handle: u64,
-            public_key: PqcoreConstBuffer,
-            message: PqcoreConstBuffer,
-            context: PqcoreConstBuffer,
-            signature: PqcoreConstBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_verify) {
-                return error;
+            /// Signature export.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_sign(
+                _handle: u64,
+                secret_key: PqcoreConstBuffer,
+                message: PqcoreConstBuffer,
+                context: PqcoreConstBuffer,
+                signature_out: PqcoreBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_sign) {
+                    return error;
+                }
+                // SAFETY: forwarded contract.
+                let sk = match unsafe { input(secret_key) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let msg = match unsafe { input(message) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let ctx = match unsafe { input(context) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let sig = match unsafe { output(signature_out, $sig_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                match sign(&mut DrbgRbg, sk, msg, ctx, sig) {
+                    Ok(written) => {
+                        // SAFETY: `service_out` is null or valid for one write.
+                        unsafe { set_service(service_out, written) };
+                        PqcoreError::OK
+                    }
+                    Err(error) => error,
+                }
             }
-            // SAFETY: forwarded contract.
-            let pk = match unsafe { input(public_key) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let msg = match unsafe { input(message) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let ctx = match unsafe { input(context) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let sig = match unsafe { input(signature) } { Ok(b) => b, Err(e) => return e };
-            match verify(pk, msg, ctx, sig) {
-                Ok(()) => PqcoreError::OK,
-                Err(error) => error,
+
+            /// Verification export.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_verify(
+                _handle: u64,
+                public_key: PqcoreConstBuffer,
+                message: PqcoreConstBuffer,
+                context: PqcoreConstBuffer,
+                signature: PqcoreConstBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_verify) {
+                    return error;
+                }
+                // SAFETY: forwarded contract.
+                let pk = match unsafe { input(public_key) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let msg = match unsafe { input(message) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let ctx = match unsafe { input(context) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let sig = match unsafe { input(signature) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                match verify(pk, msg, ctx, sig) {
+                    Ok(()) => PqcoreError::OK,
+                    Err(error) => error,
+                }
             }
-        }
         }
     };
 }
@@ -575,119 +614,128 @@ macro_rules! kem_set {
                 write_out(ss_out, ss.as_secret_slice())
             }
 
-        /// KEM key generation export.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_keygen(
-            _handle: u64,
-            encapsulation_key_out: PqcoreBuffer,
-            decapsulation_key_out: PqcoreBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_keygen) {
-                return error;
-            }
-            // SAFETY: forwarded contract.
-            let ek = match unsafe { output(encapsulation_key_out, $ek_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            // SAFETY: forwarded contract.
-            let dk = match unsafe { output(decapsulation_key_out, $dk_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            match keygen(&mut DrbgRbg, ek, dk) {
-                Ok(written) => {
-                    // SAFETY: `service_out` is null or valid for one write.
-                    unsafe { set_service(service_out, written) };
-                    PqcoreError::OK
+            /// KEM key generation export.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_keygen(
+                _handle: u64,
+                encapsulation_key_out: PqcoreBuffer,
+                decapsulation_key_out: PqcoreBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_keygen) {
+                    return error;
                 }
-                Err(error) => error,
+                // SAFETY: forwarded contract.
+                let ek = match unsafe { output(encapsulation_key_out, $ek_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                // SAFETY: forwarded contract.
+                let dk = match unsafe { output(decapsulation_key_out, $dk_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                match keygen(&mut DrbgRbg, ek, dk) {
+                    Ok(written) => {
+                        // SAFETY: `service_out` is null or valid for one write.
+                        unsafe { set_service(service_out, written) };
+                        PqcoreError::OK
+                    }
+                    Err(error) => error,
+                }
             }
-        }
 
-        /// Encapsulation export.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_encaps(
-            _handle: u64,
-            encapsulation_key: PqcoreConstBuffer,
-            ciphertext_out: PqcoreBuffer,
-            shared_secret_out: PqcoreBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_encaps) {
-                return error;
-            }
-            // SAFETY: forwarded contract.
-            let ek = match unsafe { input(encapsulation_key) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let ct = match unsafe { output(ciphertext_out, $ct_n) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            // SAFETY: forwarded contract.
-            let ss = match unsafe { output(shared_secret_out, 32) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            match encaps(&mut DrbgRbg, ek, ct, ss) {
-                Ok(written) => {
-                    // SAFETY: `service_out` is null or valid for one write.
-                    unsafe { set_service(service_out, written) };
-                    PqcoreError::OK
+            /// Encapsulation export.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_encaps(
+                _handle: u64,
+                encapsulation_key: PqcoreConstBuffer,
+                ciphertext_out: PqcoreBuffer,
+                shared_secret_out: PqcoreBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_encaps) {
+                    return error;
                 }
-                Err(error) => error,
+                // SAFETY: forwarded contract.
+                let ek = match unsafe { input(encapsulation_key) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let ct = match unsafe { output(ciphertext_out, $ct_n) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                // SAFETY: forwarded contract.
+                let ss = match unsafe { output(shared_secret_out, 32) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                match encaps(&mut DrbgRbg, ek, ct, ss) {
+                    Ok(written) => {
+                        // SAFETY: `service_out` is null or valid for one write.
+                        unsafe { set_service(service_out, written) };
+                        PqcoreError::OK
+                    }
+                    Err(error) => error,
+                }
             }
-        }
 
-        /// Decapsulation export.
-        ///
-        /// # Safety
-        ///
-        /// Standard C ABI buffer contract.
-        #[no_mangle]
-        pub unsafe extern "C" fn $export_decaps(
-            _handle: u64,
-            decapsulation_key: PqcoreConstBuffer,
-            ciphertext: PqcoreConstBuffer,
-            shared_secret_out: PqcoreBuffer,
-            service_out: *mut PqcoreServiceOutput,
-        ) -> PqcoreError {
-            // SAFETY: the caller guarantees the pointer extents.
-            unsafe { set_service(service_out, 0) };
-            if let Err(error) = guard($need_decaps) {
-                return error;
-            }
-            // SAFETY: forwarded contract.
-            let dk = match unsafe { input(decapsulation_key) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let ct = match unsafe { input(ciphertext) } { Ok(b) => b, Err(e) => return e };
-            // SAFETY: forwarded contract.
-            let ss = match unsafe { output(shared_secret_out, 32) } {
-                Ok(bytes) => bytes,
-                Err(error) => return error,
-            };
-            match decaps(dk, ct, ss) {
-                Ok(written) => {
-                    // SAFETY: `service_out` is null or valid for one write.
-                    unsafe { set_service(service_out, written) };
-                    PqcoreError::OK
+            /// Decapsulation export.
+            ///
+            /// # Safety
+            ///
+            /// Standard C ABI buffer contract.
+            #[no_mangle]
+            pub unsafe extern "C" fn $export_decaps(
+                _handle: u64,
+                decapsulation_key: PqcoreConstBuffer,
+                ciphertext: PqcoreConstBuffer,
+                shared_secret_out: PqcoreBuffer,
+                service_out: *mut PqcoreServiceOutput,
+            ) -> PqcoreError {
+                // SAFETY: the caller guarantees the pointer extents.
+                unsafe { set_service(service_out, 0) };
+                if let Err(error) = guard($need_decaps) {
+                    return error;
                 }
-                Err(error) => error,
+                // SAFETY: forwarded contract.
+                let dk = match unsafe { input(decapsulation_key) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let ct = match unsafe { input(ciphertext) } {
+                    Ok(b) => b,
+                    Err(e) => return e,
+                };
+                // SAFETY: forwarded contract.
+                let ss = match unsafe { output(shared_secret_out, 32) } {
+                    Ok(bytes) => bytes,
+                    Err(error) => return error,
+                };
+                match decaps(dk, ct, ss) {
+                    Ok(written) => {
+                        // SAFETY: `service_out` is null or valid for one write.
+                        unsafe { set_service(service_out, written) };
+                        PqcoreError::OK
+                    }
+                    Err(error) => error,
+                }
             }
-        }
         }
     };
 }
@@ -817,11 +865,20 @@ pub unsafe extern "C" fn pqcore_lms_verify(
         return error;
     }
     // SAFETY: forwarded contract.
-    let pk = match unsafe { input(public_key) } { Ok(b) => b, Err(e) => return e };
+    let pk = match unsafe { input(public_key) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     // SAFETY: forwarded contract.
-    let msg = match unsafe { input(message) } { Ok(b) => b, Err(e) => return e };
+    let msg = match unsafe { input(message) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     // SAFETY: forwarded contract.
-    let sig = match unsafe { input(signature) } { Ok(b) => b, Err(e) => return e };
+    let sig = match unsafe { input(signature) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     match pqcore_lms::verify(pk, msg, sig) {
         Ok(()) => PqcoreError::OK,
         Err(error) => map_error(error),
@@ -847,11 +904,20 @@ pub unsafe extern "C" fn pqcore_hss_verify(
         return error;
     }
     // SAFETY: forwarded contract.
-    let pk = match unsafe { input(public_key) } { Ok(b) => b, Err(e) => return e };
+    let pk = match unsafe { input(public_key) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     // SAFETY: forwarded contract.
-    let msg = match unsafe { input(message) } { Ok(b) => b, Err(e) => return e };
+    let msg = match unsafe { input(message) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     // SAFETY: forwarded contract.
-    let sig = match unsafe { input(signature) } { Ok(b) => b, Err(e) => return e };
+    let sig = match unsafe { input(signature) } {
+        Ok(b) => b,
+        Err(e) => return e,
+    };
     match pqcore_lms::hss_verify(pk, msg, sig) {
         Ok(()) => PqcoreError::OK,
         Err(error) => map_error(error),

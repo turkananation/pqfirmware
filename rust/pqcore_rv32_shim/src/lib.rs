@@ -41,8 +41,8 @@ mod tests;
 
 use pqcore_hash::Sha3_256;
 use pqcore_lms::kernel::PortableLmsKernel;
-use pqcore_lms::params::{LmOtsParams, LmsHash, LmsSpec};
 use pqcore_lms::lms;
+use pqcore_lms::params::{LmOtsParams, LmsHash, LmsSpec};
 use pqcore_mldsa::{MlDsa65, MlDsa65PublicKey, MlDsa65Signature};
 
 /// Parameter set used by the test-only LMS signing export below.
@@ -127,7 +127,8 @@ pub unsafe extern "C" fn pqfw_rv32_mldsa65_verify(
         return -1;
     }
     // SAFETY: the caller guarantees each pointer is valid for its length.
-    let public_key_bytes = unsafe { core::slice::from_raw_parts(public_key, public_key_len as usize) };
+    let public_key_bytes =
+        unsafe { core::slice::from_raw_parts(public_key, public_key_len as usize) };
     // SAFETY: as above.
     let message_bytes = unsafe { core::slice::from_raw_parts(message, message_len as usize) };
     // SAFETY: as above.
@@ -163,10 +164,7 @@ unsafe fn lms_family_verify(
     signature: *const u8,
     signature_len: u32,
 ) -> i32 {
-    if public_key.is_null()
-        || signature.is_null()
-        || (message.is_null() && message_len != 0)
-    {
+    if public_key.is_null() || signature.is_null() || (message.is_null() && message_len != 0) {
         return -1;
     }
     // SAFETY: the caller guarantees each pointer is valid for its length.
@@ -175,8 +173,7 @@ unsafe fn lms_family_verify(
     // SAFETY: as above.
     let message_bytes = unsafe { core::slice::from_raw_parts(message, message_len as usize) };
     // SAFETY: as above.
-    let signature_bytes =
-        unsafe { core::slice::from_raw_parts(signature, signature_len as usize) };
+    let signature_bytes = unsafe { core::slice::from_raw_parts(signature, signature_len as usize) };
 
     let result = if hss {
         pqcore_lms::hss_verify(public_key_bytes, message_bytes, signature_bytes)
@@ -273,8 +270,7 @@ pub unsafe extern "C" fn pqfw_rv32_lms_test_public_key(
     // SAFETY: as above.
     let seed_bytes = unsafe { core::slice::from_raw_parts(seed, 32) };
     // SAFETY: as above.
-    let out_bytes =
-        unsafe { core::slice::from_raw_parts_mut(out, out_len as usize) };
+    let out_bytes = unsafe { core::slice::from_raw_parts_mut(out, out_len as usize) };
     match lms::encode_public_key(
         &PortableLmsKernel::new(),
         TEST_LMS_SPEC,
@@ -327,11 +323,9 @@ pub unsafe extern "C" fn pqfw_rv32_lms_test_sign(
     // SAFETY: as above.
     let randomizer_bytes = unsafe { core::slice::from_raw_parts(randomizer, 32) };
     // SAFETY: as above.
-    let message_bytes =
-        unsafe { core::slice::from_raw_parts(message, message_len as usize) };
+    let message_bytes = unsafe { core::slice::from_raw_parts(message, message_len as usize) };
     // SAFETY: as above.
-    let out_bytes =
-        unsafe { core::slice::from_raw_parts_mut(out, out_len as usize) };
+    let out_bytes = unsafe { core::slice::from_raw_parts_mut(out, out_len as usize) };
     match lms::sign(
         &PortableLmsKernel::new(),
         TEST_LMS_SPEC,

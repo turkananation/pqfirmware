@@ -15,7 +15,9 @@ struct TestRbg {
 
 impl TestRbg {
     fn new() -> Self {
-        Self { state: 0xDEAD_BEEF_CAFE_1234 }
+        Self {
+            state: 0xDEAD_BEEF_CAFE_1234,
+        }
     }
 }
 
@@ -85,19 +87,115 @@ macro_rules! kem_case {
     };
 }
 
-signature_case!(mldsa44, ops::mldsa44::keygen, ops::mldsa44::sign, ops::mldsa44::verify, 1312, 2560, 2420);
-signature_case!(mldsa65, ops::mldsa65::keygen, ops::mldsa65::sign, ops::mldsa65::verify, 1952, 4032, 3309);
-signature_case!(mldsa87, ops::mldsa87::keygen, ops::mldsa87::sign, ops::mldsa87::verify, 2592, 4896, 4627);
-signature_case!(slhdsa128f, ops::slhdsa128f::keygen, ops::slhdsa128f::sign, ops::slhdsa128f::verify, 32, 64, 17088);
-signature_case!(fndsa512, ops::fndsa512::keygen, ops::fndsa512::sign, ops::fndsa512::verify, 897, 1281, 666);
-signature_case!(fndsa1024, ops::fndsa1024::keygen, ops::fndsa1024::sign, ops::fndsa1024::verify, 1793, 2305, 1280);
+signature_case!(
+    mldsa44,
+    ops::mldsa44::keygen,
+    ops::mldsa44::sign,
+    ops::mldsa44::verify,
+    1312,
+    2560,
+    2420
+);
+signature_case!(
+    mldsa65,
+    ops::mldsa65::keygen,
+    ops::mldsa65::sign,
+    ops::mldsa65::verify,
+    1952,
+    4032,
+    3309
+);
+signature_case!(
+    mldsa87,
+    ops::mldsa87::keygen,
+    ops::mldsa87::sign,
+    ops::mldsa87::verify,
+    2592,
+    4896,
+    4627
+);
+signature_case!(
+    slhdsa128f,
+    ops::slhdsa128f::keygen,
+    ops::slhdsa128f::sign,
+    ops::slhdsa128f::verify,
+    32,
+    64,
+    17088
+);
+signature_case!(
+    fndsa512,
+    ops::fndsa512::keygen,
+    ops::fndsa512::sign,
+    ops::fndsa512::verify,
+    897,
+    1281,
+    666
+);
+signature_case!(
+    fndsa1024,
+    ops::fndsa1024::keygen,
+    ops::fndsa1024::sign,
+    ops::fndsa1024::verify,
+    1793,
+    2305,
+    1280
+);
 
-kem_case!(mlkem512, ops::mlkem512::keygen, ops::mlkem512::encaps, ops::mlkem512::decaps, 800, 1632, 768);
-kem_case!(mlkem768, ops::mlkem768::keygen, ops::mlkem768::encaps, ops::mlkem768::decaps, 1184, 2400, 1088);
-kem_case!(mlkem1024, ops::mlkem1024::keygen, ops::mlkem1024::encaps, ops::mlkem1024::decaps, 1568, 3168, 1568);
-kem_case!(hqc128, ops::hqc128::keygen, ops::hqc128::encaps, ops::hqc128::decaps, 2241, 32, 4433);
-kem_case!(hqc192, ops::hqc192::keygen, ops::hqc192::encaps, ops::hqc192::decaps, 4514, 32, 8978);
-kem_case!(hqc256, ops::hqc256::keygen, ops::hqc256::encaps, ops::hqc256::decaps, 7237, 32, 14421);
+kem_case!(
+    mlkem512,
+    ops::mlkem512::keygen,
+    ops::mlkem512::encaps,
+    ops::mlkem512::decaps,
+    800,
+    1632,
+    768
+);
+kem_case!(
+    mlkem768,
+    ops::mlkem768::keygen,
+    ops::mlkem768::encaps,
+    ops::mlkem768::decaps,
+    1184,
+    2400,
+    1088
+);
+kem_case!(
+    mlkem1024,
+    ops::mlkem1024::keygen,
+    ops::mlkem1024::encaps,
+    ops::mlkem1024::decaps,
+    1568,
+    3168,
+    1568
+);
+kem_case!(
+    hqc128,
+    ops::hqc128::keygen,
+    ops::hqc128::encaps,
+    ops::hqc128::decaps,
+    2241,
+    32,
+    4433
+);
+kem_case!(
+    hqc192,
+    ops::hqc192::keygen,
+    ops::hqc192::encaps,
+    ops::hqc192::decaps,
+    4514,
+    32,
+    8978
+);
+kem_case!(
+    hqc256,
+    ops::hqc256::keygen,
+    ops::hqc256::encaps,
+    ops::hqc256::decaps,
+    7237,
+    32,
+    14421
+);
 
 #[test]
 fn sha256_known_answer() {
@@ -138,18 +236,20 @@ fn over_budget_operation_is_refused() {
 fn random_bytes_are_served_and_non_approved() {
     let mut first = [0_u8; 32];
     let mut second = [0_u8; 32];
-    let mut service = PqcoreServiceOutput { indicator: 0, reserved: [0; 3], written: 0 };
-    // SAFETY: the buffers are valid for the requested lengths in this test.
-    let status = unsafe {
-        crate::rng::pqcore_module_random_bytes(0, first.as_mut_ptr(), 32, &mut service)
+    let mut service = PqcoreServiceOutput {
+        indicator: 0,
+        reserved: [0; 3],
+        written: 0,
     };
+    // SAFETY: the buffers are valid for the requested lengths in this test.
+    let status =
+        unsafe { crate::rng::pqcore_module_random_bytes(0, first.as_mut_ptr(), 32, &mut service) };
     assert_eq!(status.code, 0);
     assert_eq!(service.indicator, 1, "shim must never claim approval");
     assert_eq!(service.written, 32);
     // SAFETY: as above.
-    let status = unsafe {
-        crate::rng::pqcore_module_random_bytes(0, second.as_mut_ptr(), 32, &mut service)
-    };
+    let status =
+        unsafe { crate::rng::pqcore_module_random_bytes(0, second.as_mut_ptr(), 32, &mut service) };
     assert_eq!(status.code, 0);
     assert_ne!(first, second, "DRBG output must advance");
 }

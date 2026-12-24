@@ -19,8 +19,7 @@ use pqcore_types::traits::Rbg;
 ///
 /// `status` is 0 when the operation behaved as expected, a negative PQCore
 /// code when it failed, and 1 when a negative check unexpectedly succeeded.
-pub type ReportFn =
-    extern "C" fn(name: *const u8, name_len: u32, stack_bytes: u32, status: i32);
+pub type ReportFn = extern "C" fn(name: *const u8, name_len: u32, stack_bytes: u32, status: i32);
 
 /// Deterministic xorshift RBG for measurement only.
 struct TestRbg {
@@ -29,7 +28,9 @@ struct TestRbg {
 
 impl TestRbg {
     fn new() -> Self {
-        Self { state: 0x9E37_79B9_7F4A_7C15 }
+        Self {
+            state: 0x9E37_79B9_7F4A_7C15,
+        }
     }
 }
 
@@ -117,12 +118,7 @@ mod harness {
             cursor += 1;
         }
         let operation = depth.saturating_sub(top.saturating_sub(sp));
-        report(
-            name.as_ptr(),
-            name.len() as u32,
-            operation as u32,
-            status,
-        );
+        report(name.as_ptr(), name.len() as u32, operation as u32, status);
     }
 
     macro_rules! measure_signature {
@@ -150,12 +146,14 @@ mod harness {
                 }
             });
             $sig[$sig_n - 1] ^= 0xFF;
-            measure($report, concat!($label, " verify (tampered)"), || {
-                match $verify(&$pk[..$pk_n], &$msg[..], &[], &$sig[..$sig_n]) {
+            measure(
+                $report,
+                concat!($label, " verify (tampered)"),
+                || match $verify(&$pk[..$pk_n], &$msg[..], &[], &$sig[..$sig_n]) {
                     Ok(()) => 1,
                     Err(_) => 0,
-                }
-            });
+                },
+            );
             pqcore_secret::zeroize_volatile(&mut $pk[..$pk_n]);
             pqcore_secret::zeroize_volatile(&mut $sk[..$sk_n]);
             pqcore_secret::zeroize_volatile(&mut $sig[..$sig_n]);
@@ -225,8 +223,17 @@ mod harness {
         if lms::encode_public_key(&kernel, SPEC, &id, &seed, &mut public_key).is_err() {
             return;
         }
-        if lms::sign(&kernel, SPEC, &id, &seed, 3, &randomizer, message, &mut signature)
-            .is_err()
+        if lms::sign(
+            &kernel,
+            SPEC,
+            &id,
+            &seed,
+            3,
+            &randomizer,
+            message,
+            &mut signature,
+        )
+        .is_err()
         {
             return;
         }
@@ -238,12 +245,14 @@ mod harness {
                 Err(error) => error.code().status(),
             }
         });
-        measure(report, "LMS verify (tampered)", || {
-            match pqcore_lms::verify(&public_key, message, &tampered) {
+        measure(
+            report,
+            "LMS verify (tampered)",
+            || match pqcore_lms::verify(&public_key, message, &tampered) {
                 Ok(()) => 1,
                 Err(_) => 0,
-            }
-        });
+            },
+        );
         pqcore_secret::zeroize_volatile(&mut signature);
         pqcore_secret::zeroize_volatile(&mut tampered);
     }
@@ -270,9 +279,7 @@ mod harness {
         };
         let id = [0x44_u8; 16];
         let seed = [0x55_u8; 32];
-        if hss::public_key(&kernel, &hss_spec, &id, &seed, &mut public_key[..key_bytes])
-            .is_err()
-        {
+        if hss::public_key(&kernel, &hss_spec, &id, &seed, &mut public_key[..key_bytes]).is_err() {
             return;
         }
         measure(report, "HSS public key levels", || {
@@ -307,34 +314,200 @@ mod harness {
                 Err(error) => error.code,
             }
         });
-        measure(report, "SHA3-256 hash (64 B)", || {
-            match ops::sha3_256_impl(&msg, &mut digest[..32]) {
+        measure(
+            report,
+            "SHA3-256 hash (64 B)",
+            || match ops::sha3_256_impl(&msg, &mut digest[..32]) {
                 Ok(_) => 0,
                 Err(error) => error.code,
-            }
-        });
+            },
+        );
         let mut random = [0_u8; 32];
-        measure(report, "random bytes (32)", || match rng::generate(&mut random) {
-            Ok(()) => 0,
-            Err(error) => error.code,
+        measure(report, "random bytes (32)", || {
+            match rng::generate(&mut random) {
+                Ok(()) => 0,
+                Err(error) => error.code,
+            }
         });
         pqcore_secret::zeroize_volatile(&mut random);
 
         // Signatures.
-        measure_signature!(report, "ML-DSA-44", ops::mldsa44::keygen, ops::mldsa44::sign, ops::mldsa44::verify, 1312, 2560, 2420, pk, sk, sig, msg);
-        measure_signature!(report, "ML-DSA-65", ops::mldsa65::keygen, ops::mldsa65::sign, ops::mldsa65::verify, 1952, 4032, 3309, pk, sk, sig, msg);
-        measure_signature!(report, "ML-DSA-87", ops::mldsa87::keygen, ops::mldsa87::sign, ops::mldsa87::verify, 2592, 4896, 4627, pk, sk, sig, msg);
-        measure_signature!(report, "SLH-DSA-128f", ops::slhdsa128f::keygen, ops::slhdsa128f::sign, ops::slhdsa128f::verify, 32, 64, 17088, pk, sk, sig, msg);
-        measure_signature!(report, "FN-DSA-512", ops::fndsa512::keygen, ops::fndsa512::sign, ops::fndsa512::verify, 897, 1281, 666, pk, sk, sig, msg);
-        measure_signature!(report, "FN-DSA-1024", ops::fndsa1024::keygen, ops::fndsa1024::sign, ops::fndsa1024::verify, 1793, 2305, 1280, pk, sk, sig, msg);
+        measure_signature!(
+            report,
+            "ML-DSA-44",
+            ops::mldsa44::keygen,
+            ops::mldsa44::sign,
+            ops::mldsa44::verify,
+            1312,
+            2560,
+            2420,
+            pk,
+            sk,
+            sig,
+            msg
+        );
+        measure_signature!(
+            report,
+            "ML-DSA-65",
+            ops::mldsa65::keygen,
+            ops::mldsa65::sign,
+            ops::mldsa65::verify,
+            1952,
+            4032,
+            3309,
+            pk,
+            sk,
+            sig,
+            msg
+        );
+        measure_signature!(
+            report,
+            "ML-DSA-87",
+            ops::mldsa87::keygen,
+            ops::mldsa87::sign,
+            ops::mldsa87::verify,
+            2592,
+            4896,
+            4627,
+            pk,
+            sk,
+            sig,
+            msg
+        );
+        measure_signature!(
+            report,
+            "SLH-DSA-128f",
+            ops::slhdsa128f::keygen,
+            ops::slhdsa128f::sign,
+            ops::slhdsa128f::verify,
+            32,
+            64,
+            17088,
+            pk,
+            sk,
+            sig,
+            msg
+        );
+        measure_signature!(
+            report,
+            "FN-DSA-512",
+            ops::fndsa512::keygen,
+            ops::fndsa512::sign,
+            ops::fndsa512::verify,
+            897,
+            1281,
+            666,
+            pk,
+            sk,
+            sig,
+            msg
+        );
+        measure_signature!(
+            report,
+            "FN-DSA-1024",
+            ops::fndsa1024::keygen,
+            ops::fndsa1024::sign,
+            ops::fndsa1024::verify,
+            1793,
+            2305,
+            1280,
+            pk,
+            sk,
+            sig,
+            msg
+        );
 
         // KEMs.
-        measure_kem!(report, "ML-KEM-512", ops::mlkem512::keygen, ops::mlkem512::encaps, ops::mlkem512::decaps, 800, 1632, 768, ek, dk, ct, ss, good);
-        measure_kem!(report, "ML-KEM-768", ops::mlkem768::keygen, ops::mlkem768::encaps, ops::mlkem768::decaps, 1184, 2400, 1088, ek, dk, ct, ss, good);
-        measure_kem!(report, "ML-KEM-1024", ops::mlkem1024::keygen, ops::mlkem1024::encaps, ops::mlkem1024::decaps, 1568, 3168, 1568, ek, dk, ct, ss, good);
-        measure_kem!(report, "HQC-128", ops::hqc128::keygen, ops::hqc128::encaps, ops::hqc128::decaps, 2241, 32, 4433, ek, dk, ct, ss, good);
-        measure_kem!(report, "HQC-192", ops::hqc192::keygen, ops::hqc192::encaps, ops::hqc192::decaps, 4514, 32, 8978, ek, dk, ct, ss, good);
-        measure_kem!(report, "HQC-256", ops::hqc256::keygen, ops::hqc256::encaps, ops::hqc256::decaps, 7237, 32, 14421, ek, dk, ct, ss, good);
+        measure_kem!(
+            report,
+            "ML-KEM-512",
+            ops::mlkem512::keygen,
+            ops::mlkem512::encaps,
+            ops::mlkem512::decaps,
+            800,
+            1632,
+            768,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
+        measure_kem!(
+            report,
+            "ML-KEM-768",
+            ops::mlkem768::keygen,
+            ops::mlkem768::encaps,
+            ops::mlkem768::decaps,
+            1184,
+            2400,
+            1088,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
+        measure_kem!(
+            report,
+            "ML-KEM-1024",
+            ops::mlkem1024::keygen,
+            ops::mlkem1024::encaps,
+            ops::mlkem1024::decaps,
+            1568,
+            3168,
+            1568,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
+        measure_kem!(
+            report,
+            "HQC-128",
+            ops::hqc128::keygen,
+            ops::hqc128::encaps,
+            ops::hqc128::decaps,
+            2241,
+            32,
+            4433,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
+        measure_kem!(
+            report,
+            "HQC-192",
+            ops::hqc192::keygen,
+            ops::hqc192::encaps,
+            ops::hqc192::decaps,
+            4514,
+            32,
+            8978,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
+        measure_kem!(
+            report,
+            "HQC-256",
+            ops::hqc256::keygen,
+            ops::hqc256::encaps,
+            ops::hqc256::decaps,
+            7237,
+            32,
+            14421,
+            ek,
+            dk,
+            ct,
+            ss,
+            good
+        );
 
         // Hash-based signatures.
         measure_lms(report, &msg);
@@ -362,4 +535,3 @@ mod harness {
         core::hint::black_box(ops::hqc256::pqfw_shim_hqc256_decaps as *const ());
     }
 }
-
