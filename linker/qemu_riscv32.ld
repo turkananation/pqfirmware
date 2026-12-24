@@ -5,10 +5,12 @@
  *   UART0 16550   0x1000_0000  (driver in bsp/qemu_riscv32/uart16550.cpp)
  *   test finisher 0x0010_0000  (written by _start, exits qemu)
  *
- * One RAM region holds code, rodata, data, bss, the CSP reservation, the
- * 64 KiB stack and the canary reservation. qemu loads ELF segments at their
- * virtual addresses, so .data is loaded in place (LMA == VMA); _start still
- * performs the standard .data copy so a different LMA would keep working.
+ * One RAM region holds code, rodata, data, bss, the CSP reservation, a
+ * 4 KiB stack underflow guard, the platform stack (320 KiB declared for
+ * qemu_riscv32, ADR 0008) and the canary reservation. qemu loads ELF segments
+ * at their virtual addresses, so .data is loaded in place (LMA == VMA); _start
+ * still performs the standard .data copy so a different LMA would keep
+ * working.
  *
  * The CSP and canary regions are kept for parity with linker/host_sim.ld.
  * On qemu there is no PMP/MMU protection for them: they are reservations,
@@ -17,10 +19,12 @@
 
 ENTRY(_start)
 
-/* Locked normative stack budget (owner decision). Never raised. A stack
- * measurement image may enlarge the reservation through _stack_measure_size
- * for instrumentation only; it is not the budget. */
-_stack_budget = 0x10000; /* 64 KiB, normative */
+/* Declared stack budget for this platform (ADR 0008). The value comes from
+ * the single table in config/stack_budgets.txt (320 KiB for qemu_riscv32) and
+ * the 64 KiB floor stays asserted. A stack measurement image may enlarge the
+ * reservation through _stack_measure_size for instrumentation only; it is
+ * not the budget. */
+_stack_budget = 0x50000; /* 320 KiB, qemu_riscv32 declaration (ADR 0008) */
 _stack_size = DEFINED(_stack_measure_size) ? _stack_measure_size : _stack_budget;
 
 MEMORY
@@ -85,7 +89,17 @@ SECTIONS
         _ecsp = .;
     } > RAM
 
-    /* 64 KiB normative stack, growing down from _estack. */
+    /* No-access guard page below the stack: the stack grows down from
+     * _estack, so an underflow leaves the stack region here rather than
+     * running into the CSP reservation. PMP maps [ecsp, sstack) no-access. */
+    .stack_guard (NOLOAD) : ALIGN(4)
+    {
+        _sstack_guard = .;
+        . = . + 0x1000;
+        _estack_guard = .;
+    } > RAM
+
+    /* Platform stack (320 KiB for qemu_riscv32), growing down from _estack. */
     .stack (NOLOAD) : ALIGN(16)
     {
         _sstack = .;
@@ -122,12 +136,18 @@ SECTIONS
            "ERROR: critical security parameter content exceeds its 16 KiB region")
     ASSERT(_estack <= _scanary_start,
            "ERROR: stack allocation infringes the canary region")
-    ASSERT(_stack_budget == 0x10000,
-           "ERROR: stack budget must stay the locked 64 KiB decision")
-    ASSERT(_stack_size >= _stack_budget,
-           "ERROR: stack reservation is below the normative budget")
+    ASSERT(_stack_budget >= 0x10000,
+           "ERROR: stack budget is below the locked 64 KiB floor")
+    ASSERT(_stack_budget == 0x50000,
+           "ERROR: qemu_riscv32 declares a 320 KiB stack budget (ADR 0008)")
+    ASSERT(DEFINED(_stack_measure_size)
+               ? _stack_size == _stack_measure_size
+               : _stack_size == _stack_budget,
+           "ERROR: stack reservation does not equal the declared budget")
     ASSERT(SIZEOF(.stack) == _stack_size,
            "ERROR: stack reservation was not fully realized")
+    ASSERT(SIZEOF(.stack_guard) == 0x1000,
+           "ERROR: stack underflow guard page was not realized")
     ASSERT(!DEFINED(malloc), "ERROR: heap allocator linked into firmware")
     ASSERT(!DEFINED(_Znwm), "ERROR: operator new linked into firmware")
     ASSERT(!DEFINED(_ZdlPv), "ERROR: operator delete linked into firmware")

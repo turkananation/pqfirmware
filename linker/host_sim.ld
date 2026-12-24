@@ -1,19 +1,20 @@
 /* Host-simulation firmware linker script.
  *
  * Deliberately traps the heap, isolates Critical Security Parameters, and
- * reserves exactly the 64 KiB normative stack budget (locked roadmap
- * decision 1; the older architecture sketch said 40 KiB).
+ * reserves exactly this platform's declared stack budget: 128 KiB for
+ * host_sim (ADR 0008; the 64 KiB floor is asserted by the table check). The
+ * older architecture sketch said 40 KiB.
  *
  * Regions:
  *   ROM     0x10000000  64 KiB  code and read-only data
- *   RAM     0x20000000 192 KiB  .data/.bss and the 64 KiB stack
+ *   RAM     0x20000000 192 KiB  .data/.bss and the 128 KiB stack
  *   CSP     0x20040000  16 KiB  critical security parameters
  *   CANARY  0x20044000   4 KiB  read-only guard page above the stack
  */
 
 ENTRY(_start)
 
-_stack_size = 0x10000; /* 64 KiB, normative */
+_stack_size = 0x20000; /* 128 KiB, host_sim declaration (ADR 0008) */
 
 MEMORY
 {
@@ -92,8 +93,10 @@ SECTIONS
            "ERROR: critical security parameter RAM exceeds its 16 KiB region")
     ASSERT(_estack <= ORIGIN(CANARY),
            "ERROR: stack allocation infringes the canary guard page")
-    ASSERT(_stack_size == 0x10000,
-           "ERROR: stack reservation must equal the 64 KiB normative budget")
+    ASSERT(_stack_size >= 0x10000,
+           "ERROR: stack reservation is below the locked 64 KiB floor")
+    ASSERT(_stack_size == 0x20000,
+           "ERROR: host_sim declares a 128 KiB stack budget (ADR 0008)")
     ASSERT(SIZEOF(.stack) == _stack_size,
            "ERROR: stack reservation was not fully realized")
     ASSERT(!DEFINED(malloc), "ERROR: heap allocator linked into firmware")

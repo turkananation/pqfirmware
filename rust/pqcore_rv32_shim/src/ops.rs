@@ -4,7 +4,7 @@
 //! Every export follows the same rules:
 //!
 //! - it refuses, with a typed `PQCORE_UNSUPPORTED` error, when the operation's
-//!   known stack need cannot fit the 64 KiB budget (see [`crate::stack`]);
+//!   known stack need cannot fit the declared platform budget (see [`crate::stack`]);
 //! - secret inputs are copied into `SecretBytes`, which zeroizes on drop;
 //! - secret outputs are written to caller-provided buffers only, and the
 //!   service indicator is always "non-approved" because the shim performs no

@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "pqfw/generated/stack_budget.hpp"
+
 namespace pqfw {
 
 // Version of the firmware foundation (not the pqforge_hal ABI version).
@@ -19,15 +21,35 @@ inline constexpr std::uint32_t kFirmwareVersionMajor = 0U;
 inline constexpr std::uint32_t kFirmwareVersionMinor = 2U;
 inline constexpr std::uint32_t kFirmwareVersionPatch = 0U;
 
-// Normative embedded stack budget. The owner-locked roadmap fixes this at
-// 64 KiB; earlier drafts used 40 KiB. The linker script reserves exactly this
-// much and scripts/check_stack_budget.py enforces it.
-inline constexpr std::size_t kStackBudgetBytes = 64U * 1024U;
+// Normative stack budget floor. ADR 0008 makes the stack budget a
+// per-platform property, but no platform may declare less than this floor
+// (64 KiB; earlier drafts used 40 KiB). The platform value comes from the
+// single table in config/stack_budgets.txt (generated into
+// pqfw/generated/stack_budget.hpp); the floor remains normative everywhere.
+inline constexpr std::size_t kStackBudgetFloorBytes = 64U * 1024U;
+
+// Selects the platform row of the budget table. Every build configuration
+// sets exactly one; an unset define is a product build, which may only use the
+// floor until a part and its SRAM map are selected (ADR 0008 decision 3).
+#ifndef PQFW_STACK_PLATFORM
+#define PQFW_STACK_PLATFORM 4
+#endif
+inline constexpr StackPlatform kStackPlatform =
+    static_cast<StackPlatform>(PQFW_STACK_PLATFORM);
+inline constexpr std::size_t kStackBudgetBytes =
+    stack_budget_bytes(kStackPlatform);
+
+static_assert(kStackBudgetFloorBytes == 64U * 1024U,
+              "the normative stack floor is 64 KiB");
+static_assert(kStackBudgetBytes >= kStackBudgetFloorBytes,
+              "a platform budget may never be below the 64 KiB floor");
 
 // Dedicated Critical Security Parameter region (architecture sketch: 16 KiB).
 inline constexpr std::size_t kCspRegionBytes = 16U * 1024U;
 
-// Guard page mapped read-only immediately above the stack.
+// Guard pages around the stack: the 4 KiB canary page sits above the stack
+// (upward overrun) and the RV32/RV64 linker scripts reserve a 4 KiB
+// no-access page below it (downward underflow).
 inline constexpr std::size_t kCanaryPageBytes = 4U * 1024U;
 
 // 64 KiB accelerator window, matching pqforge_hal schema version 1.

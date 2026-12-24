@@ -35,7 +35,7 @@ typedef void (*pqfw_shim_report_fn)(const uint8_t* name, uint32_t name_len,
 
 // Runs the whole per-operation measurement matrix. Only called from the
 // PQFW_STACK_MEASURE instrumentation images, whose stack is enlarged for
-// measurement; it never touches the locked 64 KiB budget of a product image.
+// measurement; it never changes the declared platform budget of a product image.
 void pqfw_shim_measure_all(pqfw_shim_report_fn report);
 
 #ifdef __cplusplus

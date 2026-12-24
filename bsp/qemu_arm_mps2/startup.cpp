@@ -2,7 +2,7 @@
 //
 // Cortex-M hardware takes the initial SP and the reset PC from the first two
 // words of the vector table, so .vectors must be the first section of the
-// image. Reset_Handler installs the 64 KiB stack from the linker script,
+// image. Reset_Handler installs the platform stack from the linker script,
 // copies .data, zeroes .bss and hands off to reset_main, which runs the boot
 // main and terminates through ARM semihosting (no UART, no interrupts).
 //

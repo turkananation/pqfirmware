@@ -4,10 +4,11 @@
 //! The harness paints the free stack below the current frame with `0xA5`,
 //! runs one operation, and reports the extra depth that operation consumed.
 //! It calls the internal implementations directly (not the guarded C ABI
-//! wrappers): the measurement image reserves an instrumentation stack larger
-//! than the locked 64 KiB budget precisely so over-budget operations can be
-//! measured once. The verdict against 65,536 bytes is computed by the caller;
-//! the product images still refuse those operations through the guard.
+//! wrappers): the measurement image keeps its 512 KiB instrumentation stack
+//! (docs/plans/STACK_BUDGET.md) so an operation above the declared platform
+//! budget can still be measured once. The verdict against the declared budget
+//! is computed by the caller; the product images still refuse an operation the
+//! guard does not admit.
 //!
 //! Deterministic test entropy is used here, never the firmware DRBG, so the
 //! numbers are reproducible and no secret is derived from the measurement.

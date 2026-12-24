@@ -3,6 +3,12 @@
 - Status: plan. Measurements are qemu/host only; no silicon, no selected MCU
   part, no datasheet numbers. Nothing here is a certification, timing or
   side-channel claim.
+- Implementation status (2026-12-23, branch `budget-impl`): **step 1 is
+  implemented** - the per-platform budget plumbing, the Rust-aware static
+  gate and the bounded-dynamic-frame handling. Steps 2-6 are not: they are
+  PQCore algorithm work or owner decisions. The declared budgets of §8.3 are
+  now the rows of `config/stack_budgets.txt`, recorded in ADR 0008 and
+  `docs/MEMORY_MAP.md`.
 - Date: 2026-12-23
 - Related: [ADR 0002](../adr/0002-64kib-stack-budget.md) (64 KiB floor),
   [ADR 0008](../adr/0008-per-platform-stack-budget.md) (per-platform budget),
@@ -605,19 +611,22 @@ includes: rebuild the RV32 and RV64 measurement images, re-run the per-op
 matrix, update the `need` table in `stack.rs`, run the host test suite and the
 no-heap gate, and re-run `check_stack_budget.py` for every platform budget.
 
-**Step 1 - make the budget plumbing and the static gate honest.**
-- Introduce one generated per-platform budget constant consumed by
+**Step 1 - make the budget plumbing and the static gate honest.** *(implemented
+2026-12-23 on `budget-impl`)*
+- [x] Introduce one generated per-platform budget constant consumed by
   `config.hpp`, all four linker scripts, `stack.rs` and
-  `check_stack_budget.py --budget`; default to the floor everywhere (no
-  behaviour change in this step).
-- Teach the static checker about Rust: it currently has no `.su` records for
-  the shim, so the 296 KiB path is invisible to it. Either reconstruct frames
-  from the ELF (the method in §2.2) or link the shim with a stack-size section
-  (needs a nightly rustc flag). Until then, the guard table is the only
-  Rust-side enforcement.
-- Fix the current gate failure: `make stack` reports four `dynamic,bounded`
-  frames (`pqfw_app_verify_image`, `verify_lms`, `verify`, `ImageVerifier::verify`)
-  and exits FAIL on this branch.
+  `check_stack_budget.py --budget`; the floor is the default when no platform
+  is selected. The declared rows are the ones recommended in §8.3.
+- [x] Teach the static checker about Rust: it now reconstructs RISC-V frames
+  from the ELF prologues (`addi sp,sp,-N`, `lui/addi/sub sp,sp,r`) for the
+  symbols defined by the Rust static library, and resolves RISC-V call edges
+  (`jal`, `auipc+jalr`, tail `j`). The method is documented in the script and
+  in §2.2.
+- [x] Fix the current gate failure: the four `dynamic,bounded` frames
+  (`pqfw_app_verify_image`, `verify_lms`, `verify`, `ImageVerifier::verify`)
+  are bounded outgoing-argument frames. The checker now accepts
+  `dynamic,bounded` (the reported size is the maximum) and still fails plain
+  `dynamic` (VLA/alloca).
 - Expected saving: none. Verification: `check-stack` PASS per platform,
   `check-no-heap` PASS, guard table unchanged.
 

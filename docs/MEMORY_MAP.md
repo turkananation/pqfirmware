@@ -23,13 +23,37 @@ on the RV32 image: `g_vault_storage` at `_scsp`, `_csp_content_end = _scsp +
 
 ## Stack
 
-- Normative budget: **65,536 bytes (64 KiB)** per the owner-locked roadmap.
-- The linker script defines `_stack_size = 0x10000`, places `.stack` in RAM,
-  and asserts that the reservation is fully realized and that `_estack` does
-  not reach the canary page.
-- `scripts/check_stack_budget.py` parses `-fstack-usage` records, rebuilds the
-  call graph from the ELF, and fails if the worst static path exceeds the
-  budget. It is a static approximation, not a proof.
+The stack budget is a per-platform property with a 64 KiB floor
+([ADR 0008](adr/0008-per-platform-stack-budget.md)). The single table is
+`config/stack_budgets.txt`; every consumer (C++ `pqfw::kStackBudgetBytes`, the
+Rust shim guard, the linker scripts and the static checker) reads it from
+there.
+
+| Platform | Declared budget | Linker reservation |
+| --- | ---: | --- |
+| `host_sim` | 131,072 B (128 KiB) | `linker/host_sim.ld`: `_stack_size = 0x20000` |
+| `qemu_riscv32` | 327,680 B (320 KiB) | `linker/qemu_riscv32.ld`: `_stack_budget = 0x50000` |
+| `qemu_riscv64` | 327,680 B (320 KiB) | `linker/qemu_riscv64.ld`: `_stack_budget = 0x50000` |
+| `qemu_arm_mps2` | 65,536 B (64 KiB floor) | `linker/qemu_arm_mps2.ld`: `_stack_size = 0x10000` |
+| Product RV32/RV64 (part TBD) | 65,536 B floor | default (`PQFW_STACK_PLATFORM` unset) |
+
+- The floor is `pqfw::kStackBudgetFloorBytes` = 65,536 B and no platform may
+  declare less.
+- Each linker script reserves exactly its declared value and asserts both
+  equality and full realization (`SIZEOF(.stack) == _stack_size`). The RV32
+  and RV64 scripts add a 4 KiB no-access guard page below the stack, so an
+  underflow leaves the stack region before it can reach the CSP reservation;
+  the canary page stays above the stack for an upward overrun. The RV32 PMP
+  maps both guard pages no-access.
+- The stack measurement images keep a 512 KiB instrumentation stack
+  (`_stack_measure_size = 0x80000`); that is not a platform budget.
+- `host_sim` RAM is 192 KiB: 128 KiB of stack plus `.data`/`.bss` fits with
+  64 KiB free.
+- `scripts/check_stack_budget.py` runs per platform against the declared
+  budget. It parses `-fstack-usage` records, rebuilds the call graph from the
+  ELF (x86-64, RISC-V and ARM Thumb), reconstructs Rust frames from RISC-V
+  prologues when no `.su` record exists, and fails if the worst static path
+  exceeds the budget. It is a static approximation, not a proof.
 
 ## Heap
 

@@ -33,17 +33,17 @@ ML-DSA-65 verify at 45,284 B and ML-DSA-87 verify at 47,236 B on RV32.
 
 The normative worst-case stack budget is **65,536 bytes (64 KiB)** per
 supported operation as a floor; ADR 0008 makes the declared budget a
-per-platform property. The floor is the constant `pqfw::kStackBudgetBytes`
-(`include/pqfw/config.hpp`), and it is enforced in three places:
+per-platform property. The floor is the constant
+`pqfw::kStackBudgetFloorBytes` (`include/pqfw/config.hpp`), and it is
+enforced in three places:
 
-1. Every linker script reserves the floor and asserts that it was realized.
-   `linker/host_sim.ld` and `linker/qemu_arm_mps2.ld` set
-   `_stack_size = 0x10000` and assert equality; `linker/qemu_riscv32.ld` and
-   `linker/qemu_riscv64.ld` set `_stack_budget = 0x10000`, allow a larger
-   instrumentation stack in measurement builds (`_stack_measure_size`, 512 KiB
-   in `linker/qemu_riscv32_measure.ld` / `qemu_riscv64_measure.ld`) and assert
-   `_stack_size >= _stack_budget` plus `SIZEOF(.stack) == _stack_size`.
-   ADR 0008 makes the budget per platform with this 64 KiB floor.
+1. Every linker script reserves its platform's declared budget (the rows of
+   `config/stack_budgets.txt`) and asserts both equality with that declaration
+   and that it was realized (`SIZEOF(.stack) == _stack_size`). The 64 KiB
+   floor is asserted separately in every script. Measurement builds may use a
+   larger instrumentation stack (`_stack_measure_size`, 512 KiB in
+   `linker/qemu_riscv32_measure.ld` / `qemu_riscv64_measure.ld`), which is not
+   a budget. ADR 0008 makes the budget per platform with this 64 KiB floor.
 2. `scripts/check_stack_budget.py` parses `-fstack-usage` records, rebuilds the
    call graph from the linked ELF and fails if the worst static path exceeds
    the budget.

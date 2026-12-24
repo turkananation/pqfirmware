@@ -5,6 +5,8 @@ extern pqfw::u8 _srodata[];
 extern pqfw::u8 _erodata[];
 extern pqfw::u8 _scsp[];
 extern pqfw::u8 _ecsp[];
+extern pqfw::u8 _sstack[];
+extern pqfw::u8 _estack[];
 extern pqfw::u8 _scanary_start[];
 extern pqfw::u8 _scanary_end[];
 }
@@ -39,6 +41,7 @@ void write_pmpaddr(u32 index, u32 value) noexcept {
     case 3U: __asm__ volatile("csrw pmpaddr3, %0" ::"r"(value) : "memory"); break;
     case 4U: __asm__ volatile("csrw pmpaddr4, %0" ::"r"(value) : "memory"); break;
     case 5U: __asm__ volatile("csrw pmpaddr5, %0" ::"r"(value) : "memory"); break;
+    case 6U: __asm__ volatile("csrw pmpaddr6, %0" ::"r"(value) : "memory"); break;
     default: break;
   }
 }
@@ -52,6 +55,7 @@ u32 read_pmpaddr(u32 index) noexcept {
     case 3U: __asm__ volatile("csrr %0, pmpaddr3" : "=r"(value)); break;
     case 4U: __asm__ volatile("csrr %0, pmpaddr4" : "=r"(value)); break;
     case 5U: __asm__ volatile("csrr %0, pmpaddr5" : "=r"(value)); break;
+    case 6U: __asm__ volatile("csrr %0, pmpaddr6" : "=r"(value)); break;
     default: break;
   }
   return value;
@@ -73,39 +77,56 @@ struct PlannedEntry {
   u8 config;
 };
 
+PlannedEntry planned(u32 index) noexcept {
+  switch (index) {
+    case 0U:
+      return PlannedEntry{reinterpret_cast<uptr>(_srodata), kCfgRwx};
+    case 1U:
+      return PlannedEntry{reinterpret_cast<uptr>(_erodata), kCfgReadOnly};
+    case 2U:
+      return PlannedEntry{reinterpret_cast<uptr>(_scsp), kCfgReadWrite};
+    case 3U:
+      return PlannedEntry{reinterpret_cast<uptr>(_ecsp), kCfgReadWrite};
+    case 4U:
+      return PlannedEntry{reinterpret_cast<uptr>(_sstack), kCfgNoAccess};
+    case 5U:
+      return PlannedEntry{reinterpret_cast<uptr>(_estack), kCfgReadWrite};
+    case 6U:
+      return PlannedEntry{reinterpret_cast<uptr>(_scanary_end), kCfgNoAccess};
+    default:
+      return PlannedEntry{0U, 0U};
+  }
+}
+
 }  // namespace
 
 Result<void> configure_pmp() noexcept {
-  const PlannedEntry planned[kPmpEntries] = {
-      {reinterpret_cast<uptr>(_srodata), kCfgRwx},
-      {reinterpret_cast<uptr>(_erodata), kCfgReadOnly},
-      {reinterpret_cast<uptr>(_scsp), kCfgReadWrite},
-      {reinterpret_cast<uptr>(_ecsp), kCfgReadWrite},
-      {reinterpret_cast<uptr>(_scanary_start), kCfgReadWrite},
-      {reinterpret_cast<uptr>(_scanary_end), kCfgNoAccess},
-  };
+  PlannedEntry entries[kPmpEntries] = {};
+  for (u32 index = 0U; index < kPmpEntries; ++index) {
+    entries[index] = planned(index);
+  }
 
-  // TOR entries are cumulative: addresses must be increasing and the guard
+  // TOR entries are cumulative: addresses must be increasing and every guard
   // page must be non-empty, otherwise the no-access region would be vacuous.
   for (u32 index = 0U; index < kPmpEntries; ++index) {
-    if ((planned[index].top % 4U) != 0U) {
+    if ((entries[index].top % 4U) != 0U) {
       return Error::kInvalidArgument;
     }
-    if (index != 0U && planned[index].top <= planned[index - 1U].top) {
+    if (index != 0U && entries[index].top <= entries[index - 1U].top) {
       return Error::kInvalidArgument;
     }
   }
 
   for (u32 index = 0U; index < kPmpEntries; ++index) {
-    write_pmpaddr(index, static_cast<u32>(planned[index].top >> 2U));
+    write_pmpaddr(index, static_cast<u32>(entries[index].top >> 2U));
   }
   u32 cfg0 = 0U;
   u32 cfg1 = 0U;
   for (u32 index = 0U; index < 4U; ++index) {
-    cfg0 |= static_cast<u32>(planned[index].config) << (index * 8U);
+    cfg0 |= static_cast<u32>(entries[index].config) << (index * 8U);
   }
   for (u32 index = 4U; index < kPmpEntries; ++index) {
-    cfg1 |= static_cast<u32>(planned[index].config) << ((index - 4U) * 8U);
+    cfg1 |= static_cast<u32>(entries[index].config) << ((index - 4U) * 8U);
   }
   __asm__ volatile("csrw pmpcfg0, %0" ::"r"(cfg0) : "memory");
   __asm__ volatile("csrw pmpcfg1, %0" ::"r"(cfg1) : "memory");
@@ -118,8 +139,8 @@ Result<void> configure_pmp() noexcept {
     if (entry.is_err()) {
       return entry.error();
     }
-    if (entry.value().address_top != static_cast<u32>(planned[index].top) ||
-        entry.value().config != planned[index].config) {
+    if (entry.value().address_top != static_cast<u32>(entries[index].top) ||
+        entry.value().config != entries[index].config) {
       return Error::kIntegrityFailed;
     }
   }
@@ -137,21 +158,20 @@ Result<PmpEntry> read_pmp_entry(u32 index) noexcept {
 }
 
 Result<PmpEntry> planned_pmp_entry(u32 index) noexcept {
-  switch (index) {
-    case 0U: return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_srodata)), kCfgRwx};
-    case 1U: return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_erodata)), kCfgReadOnly};
-    case 2U: return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_scsp)), kCfgReadWrite};
-    case 3U: return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_ecsp)), kCfgReadWrite};
-    case 4U:
-      return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_scanary_start)), kCfgReadWrite};
-    case 5U:
-      return PmpEntry{static_cast<u32>(reinterpret_cast<uptr>(_scanary_end)), kCfgNoAccess};
-    default: return Error::kOutOfRange;
+  if (index >= kPmpEntries) {
+    return Error::kOutOfRange;
   }
+  const PlannedEntry entry = planned(index);
+  return PmpEntry{static_cast<u32>(entry.top), entry.config};
 }
 
 const volatile u32* pmp_guard_page() noexcept {
   return reinterpret_cast<const volatile u32*>(_scanary_start);
+}
+
+const volatile u32* pmp_stack_guard_page() noexcept {
+  // The underflow guard is [_ecsp, _sstack); probe its first word.
+  return reinterpret_cast<const volatile u32*>(_ecsp);
 }
 
 }  // namespace bsp

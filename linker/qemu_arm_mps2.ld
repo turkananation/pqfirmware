@@ -15,7 +15,7 @@
 
 ENTRY(Reset_Handler)
 
-_stack_size = 0x10000; /* 64 KiB, normative */
+_stack_size = 0x10000; /* 64 KiB floor: qemu_arm_mps2 declaration (ADR 0008) */
 
 MEMORY
 {
@@ -68,7 +68,8 @@ SECTIONS
         _ecsp = .;
     } > RAM
 
-    /* 64 KiB normative stack, growing down from _estack. */
+    /* 64 KiB platform stack (the floor; Cortex-M3 MPU maps it as one
+     * power-of-two region), growing down from _estack. */
     .stack (NOLOAD) : ALIGN(8)
     {
         _sstack = .;
@@ -102,8 +103,10 @@ SECTIONS
            "ERROR: critical security parameter RAM exceeds its 16 KiB region")
     ASSERT(_estack <= _scanary_start,
            "ERROR: stack allocation infringes the canary region")
+    ASSERT(_stack_size >= 0x10000,
+           "ERROR: stack reservation is below the locked 64 KiB floor")
     ASSERT(_stack_size == 0x10000,
-           "ERROR: stack reservation must equal the 64 KiB normative budget")
+           "ERROR: qemu_arm_mps2 declares the 64 KiB floor (ADR 0008)")
     ASSERT(SIZEOF(.stack) == _stack_size,
            "ERROR: stack reservation was not fully realized")
     ASSERT(!DEFINED(malloc), "ERROR: heap allocator linked into firmware")

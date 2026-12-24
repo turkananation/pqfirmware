@@ -56,6 +56,10 @@ Result<void> MpuPolicy::validate() const noexcept {
         return Error::kPolicyDenied;
       }
     }
+    // ADR 0008: region id 1 is the stack. It may never exceed the declared
+    // platform budget. On Cortex-M the whole stack must be one power-of-two
+    // MPU region (checked above), which is why the ARM platform keeps the
+    // 64 KiB floor; the RV32 PMP (TOR) has no such constraint.
     if (region.id == 1U && region.size > pqfw::kStackBudgetBytes) {
       return Error::kPolicyDenied;
     }

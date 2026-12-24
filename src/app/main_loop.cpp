@@ -4,7 +4,7 @@
 // operational state, runs a bounded work loop, exercises a CFI-guarded fault
 // path, and returns. It performs no cryptography and makes no claim. The
 // image exists to prove the freestanding profile, the linker script, the
-// no-heap trap, and the 64 KiB stack budget on a real ELF.
+// no-heap trap, and the declared platform stack budget on a real ELF.
 
 #include <array>
 

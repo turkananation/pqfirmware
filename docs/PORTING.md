@@ -92,7 +92,7 @@ The scripts share one shape; copy the closest one and adapt the memory map.
 
 ```ld
 ENTRY(_start)
-_stack_size = 0x10000; /* 64 KiB, normative */
+_stack_size = 0x10000; /* this platform's row of config/stack_budgets.txt */
 
 MEMORY
 {
@@ -128,7 +128,8 @@ SECTIONS
 
     ASSERT(SIZEOF(.csp_ram) <= 16K, "ERROR: critical security parameter RAM exceeds its 16 KiB region")
     ASSERT(_estack <= _scanary_start, "ERROR: stack allocation infringes the canary region")
-    ASSERT(_stack_size == 0x10000, "ERROR: stack reservation must equal the 64 KiB normative budget")
+    ASSERT(_stack_size >= 0x10000, "ERROR: stack reservation is below the 64 KiB floor")
+    ASSERT(_stack_size == 0x10000, "ERROR: stack reservation must equal the declared budget")
     ASSERT(SIZEOF(.stack) == _stack_size, "ERROR: stack reservation was not fully realized")
     ASSERT(!DEFINED(malloc), "ERROR: heap allocator linked into firmware")
     ASSERT(!DEFINED(_Znwm), "ERROR: operator new linked into firmware")
@@ -142,8 +143,10 @@ SECTIONS
 
 Rules, all enforced by assertions or by the startup code:
 
-- **Stack**: exactly 64 KiB (`_stack_size = 0x10000`). 64 KiB is the normative
-  budget, not a measurement (`docs/ROADMAP.md` decision 1).
+- **Stack**: exactly the platform's declared budget, and never below the
+  64 KiB floor (`docs/ROADMAP.md` decision 1, ADR 0008). Add the platform to
+  `config/stack_budgets.txt` and reserve that row in the script; the static
+  checker runs against the same table. The example above declares the floor.
 - **No heap**: discard heap/malloc sections and assert that no allocator
   symbol is defined. `scripts/check_no_heap.py` repeats the check on the ELF
   and on the sources.

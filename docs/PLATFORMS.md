@@ -49,4 +49,4 @@ above via `Makefile.pqfw`. They share a repository but not a build.
   would unblock it.
 - [RTL_COSIM_AND_ACCELERATION.md](RTL_COSIM_AND_ACCELERATION.md): the
   firmware/RTL co-simulation contract and accelerator work.
-- [MEMORY_MAP.md](MEMORY_MAP.md): linker regions and the 64 KiB stack budget.
+- [MEMORY_MAP.md](MEMORY_MAP.md): linker regions and the per-platform stack budgets (ADR 0008).

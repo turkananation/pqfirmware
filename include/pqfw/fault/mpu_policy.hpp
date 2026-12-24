@@ -5,8 +5,10 @@
 //
 // The policy is a fixed table validated at build/startup: power-of-two sizes,
 // size-aligned bases, no overlap, no writable-and-executable region, and the
-// stack region never exceeds the 64 KiB budget. Applying it is target
-// specific; the host simulation reports kUnsupported.
+// stack region never exceeds the declared platform budget (ADR 0008). On
+// Cortex-M the stack must be one power-of-two MPU region, which is why the ARM
+// platform keeps the 64 KiB floor. Applying the policy is target specific;
+// the host simulation reports kUnsupported.
 
 #include <array>
 
@@ -60,7 +62,7 @@ class MpuPolicy {
   usize count_;
 };
 
-// Regions: code RX, stack RW (64 KiB), CSP RW, canary RO, MMIO RW.
+// Regions: code RX, stack RW (platform budget), CSP RW, canary RO, MMIO RW.
 [[nodiscard]] MpuPolicy make_default_policy() noexcept;
 
 }  // namespace fault
