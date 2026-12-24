@@ -5,5 +5,10 @@ artifacts/
 *.a
 *.elf
 *.bin
+# Protocol fuzzer seeds are tracked; libFuzzer may drop hash-named artifacts here locally.
+!tests/conformance/corpus/*.bin
+tests/conformance/corpus/*
+!tests/conformance/corpus/*.bin
+!tests/conformance/corpus/README*
 *.hex
 compile_commands.json
