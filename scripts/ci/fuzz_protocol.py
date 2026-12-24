@@ -39,6 +39,7 @@ def main(argv):
 
     args.artifact_dir.mkdir(parents=True, exist_ok=True)
     binary = common.ROOT / "build-pqfw" / "fuzz_frame_stream"
+    binary.parent.mkdir(parents=True, exist_ok=True)
     # Clang may pick a GCC installation whose libstdc++ headers are not
     # installed; point it at the g++ that is actually present.
     try:

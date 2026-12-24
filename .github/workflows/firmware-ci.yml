@@ -301,6 +301,7 @@ jobs:
         run: git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Build the CSR model and run the co-simulation suite
         run: |
+          set -o pipefail
           mkdir -p artifacts/verilator-cosim
           make -f Makefile.pqfw test-verilator-cosim 2>&1 | tee artifacts/verilator-cosim/test-verilator-cosim.log
       - name: Upload evidence
@@ -333,6 +334,7 @@ jobs:
           qemu-system-arm --version
       - name: Build and run under user-mode and system emulation
         run: |
+          set -o pipefail
           mkdir -p artifacts/cross-arch
           make -f Makefile.pqfw run-firmware-aarch64 \
             run-firmware-s390x run-firmware-arm-cortexm3 \
@@ -366,10 +368,12 @@ jobs:
           git clone --depth 1 https://github.com/turkananation/pqfoundry "$GITHUB_WORKSPACE/../pqfoundry"
       - name: Check the ABI mirrors
         run: |
+          set -o pipefail
           mkdir -p artifacts/abi-surface
           make -f Makefile.pqfw check-abi 2>&1 | tee artifacts/abi-surface/check-abi.log
       - name: Check the vendored register header and provenance
         run: |
+          set -o pipefail
           scripts/sync-pqforge-hal-regs.sh --check \
             2>&1 | tee artifacts/abi-surface/sync-regs-check.log
       - name: Upload evidence
