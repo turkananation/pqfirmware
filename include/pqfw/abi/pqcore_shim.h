@@ -1,45 +1,34 @@
-#ifndef PQFW_ABI_PQCORE_SHIM_H
-#define PQFW_ABI_PQCORE_SHIM_H
+#ifndef PQFW_ABI_PQCORE_SHIM_HPP
+#define PQFW_ABI_PQCORE_SHIM_HPP
 
-// C contract of the no_std PQCore shim (rust/pqcore_rv32_shim), built for both
-// the RV32IMAC and RV64GC images.
+#include <cstdint>
+
+// Freestanding PQCore shim symbols linked into the qemu RISC-V images.
 //
-// The shim exports the PQCore C ABI subset mirrored in pqcore_ffi.hpp plus the
-// experimental FN-DSA/HQC entry points (pqfw_shim_*), which have no PQCore C
-// ABI. This header declares only what the firmware itself must provide or
-// call; the algorithm entry points come from pqcore_ffi.hpp.
+// The authoritative PQCore C ABI (pqcore/include/pqcore.h, 97 symbols) is
+// exported by the shim under the same `pqcore_*` names and bound through
+// `include/pqfw/abi/pqcore_ffi.hpp` / `bsp/common/pqcore_shim_engine.cpp`.
+//
+// This header declares only the shim-specific symbols that are NOT part of
+// the authoritative PQCore C ABI:
+//   - pqfw_entropy_fill: firmware-provided entropy callback used by the shim
+//     DRBG when seeded via `pqcore_module_set_entropy_callback` /
+//     measurement harness support.
+//   - pqfw_shim_sha{384,512,3_384,3_512}: hash extensions with no
+//     authoritative pqcore C ABI name (declared in pqcore_ffi.hpp).
+//   - pqfw_shim_measure_all / pqfw_shim_measure_report_fn: measurement-image
+//     harness entry point.
 
-#include <stdint.h>
-
-#ifdef __cplusplus
 extern "C" {
-#endif
 
-// Entropy contract.
-//
-// The C++ firmware owns the entropy source and must provide this symbol to
-// the shim. It fills out[..len] completely, returns 0 on success and non-zero
-// on failure. The shim binds it into HMAC_DRBG (SP 800-90A, SHA-256)
-// instantiation together with a 16-byte nonce; on qemu the firmware forwards
-// its existing test entropy path (there is no TRNG in qemu). The shim
-// zeroizes every buffer that holds seed material, on success and failure.
+// Firmware entropy callback (implemented by the BSP / host fixture).
 int pqfw_entropy_fill(uint8_t* out, uint32_t len);
 
-// Per-operation stack measurement report.
-//
-// name is not NUL-terminated; stack_bytes is the operation's measured stack
-// high-water; status is 0 for the expected outcome, a negative PQCore status
-// on failure, and 1 when a negative check unexpectedly succeeded.
-typedef void (*pqfw_shim_report_fn)(const uint8_t* name, uint32_t name_len,
-                                    uint32_t stack_bytes, int32_t status);
+// Per-operation stack measurement harness (PQFW_STACK_MEASURE images only).
+using pqfw_shim_measure_report_fn =
+    void (*)(const uint8_t* name, uint32_t name_len, uint32_t stack_bytes, int32_t status);
+void pqfw_shim_measure_all(pqfw_shim_measure_report_fn report);
 
-// Runs the whole per-operation measurement matrix. Only called from the
-// PQFW_STACK_MEASURE instrumentation images, whose stack is enlarged for
-// measurement; it never changes the declared platform budget of a product image.
-void pqfw_shim_measure_all(pqfw_shim_report_fn report);
+}  // extern "C"
 
-#ifdef __cplusplus
-}
-#endif
-
-#endif  // PQFW_ABI_PQCORE_SHIM_H
+#endif  // PQFW_ABI_PQCORE_SHIM_HPP

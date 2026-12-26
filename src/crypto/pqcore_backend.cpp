@@ -87,6 +87,60 @@ Result<void> PqcoreCryptoBackend::execute(ServiceId id, ConstByteSpan in,
     case ServiceId::kSlhDsaVerify:
     case ServiceId::kKeyExportPublic:
     case ServiceId::kKeyRelease:
+    case ServiceId::kShake128:
+    case ServiceId::kShake256:
+    case ServiceId::kLmsVerify:
+    case ServiceId::kHssVerify:
+    case ServiceId::kSlhDsaSha2_128fHashSign:
+    case ServiceId::kSlhDsaSha2_128fHashVerify:
+    case ServiceId::kSlhDsaSha2_128sKeygen:
+    case ServiceId::kSlhDsaSha2_128sSign:
+    case ServiceId::kSlhDsaSha2_128sVerify:
+    case ServiceId::kSlhDsaSha2_192sKeygen:
+    case ServiceId::kSlhDsaSha2_192sSign:
+    case ServiceId::kSlhDsaSha2_192sVerify:
+    case ServiceId::kSlhDsaSha2_192fKeygen:
+    case ServiceId::kSlhDsaSha2_192fSign:
+    case ServiceId::kSlhDsaSha2_192fVerify:
+    case ServiceId::kSlhDsaSha2_256sKeygen:
+    case ServiceId::kSlhDsaSha2_256sSign:
+    case ServiceId::kSlhDsaSha2_256sVerify:
+    case ServiceId::kSlhDsaSha2_256fKeygen:
+    case ServiceId::kSlhDsaSha2_256fSign:
+    case ServiceId::kSlhDsaSha2_256fVerify:
+    case ServiceId::kSlhDsaShake128sKeygen:
+    case ServiceId::kSlhDsaShake128sSign:
+    case ServiceId::kSlhDsaShake128sVerify:
+    case ServiceId::kSlhDsaShake128fKeygen:
+    case ServiceId::kSlhDsaShake128fSign:
+    case ServiceId::kSlhDsaShake128fVerify:
+    case ServiceId::kSlhDsaShake192sKeygen:
+    case ServiceId::kSlhDsaShake192sSign:
+    case ServiceId::kSlhDsaShake192sVerify:
+    case ServiceId::kSlhDsaShake192fKeygen:
+    case ServiceId::kSlhDsaShake192fSign:
+    case ServiceId::kSlhDsaShake192fVerify:
+    case ServiceId::kSlhDsaShake256sKeygen:
+    case ServiceId::kSlhDsaShake256sSign:
+    case ServiceId::kSlhDsaShake256sVerify:
+    case ServiceId::kSlhDsaShake256fKeygen:
+    case ServiceId::kSlhDsaShake256fSign:
+    case ServiceId::kSlhDsaShake256fVerify:
+    case ServiceId::kFnDsa512Keygen:
+    case ServiceId::kFnDsa512Sign:
+    case ServiceId::kFnDsa512Verify:
+    case ServiceId::kFnDsa1024Keygen:
+    case ServiceId::kFnDsa1024Sign:
+    case ServiceId::kFnDsa1024Verify:
+    case ServiceId::kHqc128Keygen:
+    case ServiceId::kHqc128Encaps:
+    case ServiceId::kHqc128Decaps:
+    case ServiceId::kHqc192Keygen:
+    case ServiceId::kHqc192Encaps:
+    case ServiceId::kHqc192Decaps:
+    case ServiceId::kHqc256Keygen:
+    case ServiceId::kHqc256Encaps:
+    case ServiceId::kHqc256Decaps:
     case ServiceId::kLmsSign:
     case ServiceId::kTestEcho:
     default:

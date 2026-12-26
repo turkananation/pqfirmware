@@ -16,20 +16,29 @@ using crypto::ServiceId;
 // secret is not a key pair and is refused.
 Result<ServiceId> keygen_service(u8 kind) noexcept {
   switch (static_cast<KeyKind>(kind)) {
-    case KeyKind::kMlDsa44:
-      return ServiceId::kMlDsa44Keygen;
-    case KeyKind::kMlDsa65:
-      return ServiceId::kMlDsa65Keygen;
-    case KeyKind::kMlDsa87:
-      return ServiceId::kMlDsa87Keygen;
-    case KeyKind::kMlKem512:
-      return ServiceId::kMlKem512Keygen;
-    case KeyKind::kMlKem768:
-      return ServiceId::kMlKem768Keygen;
-    case KeyKind::kMlKem1024:
-      return ServiceId::kMlKem1024Keygen;
-    case KeyKind::kSlhDsa128f:
-      return ServiceId::kSlhDsaKeygen;
+    case KeyKind::kMlDsa44: return ServiceId::kMlDsa44Keygen;
+    case KeyKind::kMlDsa65: return ServiceId::kMlDsa65Keygen;
+    case KeyKind::kMlDsa87: return ServiceId::kMlDsa87Keygen;
+    case KeyKind::kMlKem512: return ServiceId::kMlKem512Keygen;
+    case KeyKind::kMlKem768: return ServiceId::kMlKem768Keygen;
+    case KeyKind::kMlKem1024: return ServiceId::kMlKem1024Keygen;
+    case KeyKind::kSlhDsa128f: return ServiceId::kSlhDsaKeygen;
+    case KeyKind::kSlhDsa128s: return ServiceId::kSlhDsaSha2_128sKeygen;
+    case KeyKind::kSlhDsa192s: return ServiceId::kSlhDsaSha2_192sKeygen;
+    case KeyKind::kSlhDsa192f: return ServiceId::kSlhDsaSha2_192fKeygen;
+    case KeyKind::kSlhDsa256s: return ServiceId::kSlhDsaSha2_256sKeygen;
+    case KeyKind::kSlhDsa256f: return ServiceId::kSlhDsaSha2_256fKeygen;
+    case KeyKind::kSlhDsaShake128s: return ServiceId::kSlhDsaShake128sKeygen;
+    case KeyKind::kSlhDsaShake128f: return ServiceId::kSlhDsaShake128fKeygen;
+    case KeyKind::kSlhDsaShake192s: return ServiceId::kSlhDsaShake192sKeygen;
+    case KeyKind::kSlhDsaShake192f: return ServiceId::kSlhDsaShake192fKeygen;
+    case KeyKind::kSlhDsaShake256s: return ServiceId::kSlhDsaShake256sKeygen;
+    case KeyKind::kSlhDsaShake256f: return ServiceId::kSlhDsaShake256fKeygen;
+    case KeyKind::kFnDsa512: return ServiceId::kFnDsa512Keygen;
+    case KeyKind::kFnDsa1024: return ServiceId::kFnDsa1024Keygen;
+    case KeyKind::kHqc128: return ServiceId::kHqc128Keygen;
+    case KeyKind::kHqc192: return ServiceId::kHqc192Keygen;
+    case KeyKind::kHqc256: return ServiceId::kHqc256Keygen;
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -42,17 +51,29 @@ Result<ServiceId> keygen_service(u8 kind) noexcept {
 // Verify is stateless: the request names the signature algorithm.
 Result<ServiceId> verify_service(u8 kind) noexcept {
   switch (static_cast<KeyKind>(kind)) {
-    case KeyKind::kMlDsa44:
-      return ServiceId::kMlDsa44Verify;
-    case KeyKind::kMlDsa65:
-      return ServiceId::kMlDsa65Verify;
-    case KeyKind::kMlDsa87:
-      return ServiceId::kMlDsa87Verify;
-    case KeyKind::kSlhDsa128f:
-      return ServiceId::kSlhDsaVerify;
+    case KeyKind::kMlDsa44: return ServiceId::kMlDsa44Verify;
+    case KeyKind::kMlDsa65: return ServiceId::kMlDsa65Verify;
+    case KeyKind::kMlDsa87: return ServiceId::kMlDsa87Verify;
+    case KeyKind::kSlhDsa128f: return ServiceId::kSlhDsaVerify; // SHA2-128f legacy wire id
+    case KeyKind::kSlhDsa128s: return ServiceId::kSlhDsaSha2_128sVerify;
+    case KeyKind::kSlhDsa192s: return ServiceId::kSlhDsaSha2_192sVerify;
+    case KeyKind::kSlhDsa192f: return ServiceId::kSlhDsaSha2_192fVerify;
+    case KeyKind::kSlhDsa256s: return ServiceId::kSlhDsaSha2_256sVerify;
+    case KeyKind::kSlhDsa256f: return ServiceId::kSlhDsaSha2_256fVerify;
+    case KeyKind::kSlhDsaShake128s: return ServiceId::kSlhDsaShake128sVerify;
+    case KeyKind::kSlhDsaShake128f: return ServiceId::kSlhDsaShake128fVerify;
+    case KeyKind::kSlhDsaShake192s: return ServiceId::kSlhDsaShake192sVerify;
+    case KeyKind::kSlhDsaShake192f: return ServiceId::kSlhDsaShake192fVerify;
+    case KeyKind::kSlhDsaShake256s: return ServiceId::kSlhDsaShake256sVerify;
+    case KeyKind::kSlhDsaShake256f: return ServiceId::kSlhDsaShake256fVerify;
+    case KeyKind::kFnDsa512: return ServiceId::kFnDsa512Verify;
+    case KeyKind::kFnDsa1024: return ServiceId::kFnDsa1024Verify;
     case KeyKind::kMlKem512:
     case KeyKind::kMlKem768:
     case KeyKind::kMlKem1024:
+    case KeyKind::kHqc128:
+    case KeyKind::kHqc192:
+    case KeyKind::kHqc256:
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -65,17 +86,29 @@ Result<ServiceId> verify_service(u8 kind) noexcept {
 // Signing routes on the stored handle, never on a caller-supplied selector.
 Result<ServiceId> sign_service(KeyKind kind) noexcept {
   switch (kind) {
-    case KeyKind::kMlDsa44:
-      return ServiceId::kMlDsa44Sign;
-    case KeyKind::kMlDsa65:
-      return ServiceId::kMlDsa65Sign;
-    case KeyKind::kMlDsa87:
-      return ServiceId::kMlDsa87Sign;
-    case KeyKind::kSlhDsa128f:
-      return ServiceId::kSlhDsaSign;
+    case KeyKind::kMlDsa44: return ServiceId::kMlDsa44Sign;
+    case KeyKind::kMlDsa65: return ServiceId::kMlDsa65Sign;
+    case KeyKind::kMlDsa87: return ServiceId::kMlDsa87Sign;
+    case KeyKind::kSlhDsa128f: return ServiceId::kSlhDsaSign; // SHA2-128f legacy wire id
+    case KeyKind::kSlhDsa128s: return ServiceId::kSlhDsaSha2_128sSign;
+    case KeyKind::kSlhDsa192s: return ServiceId::kSlhDsaSha2_192sSign;
+    case KeyKind::kSlhDsa192f: return ServiceId::kSlhDsaSha2_192fSign;
+    case KeyKind::kSlhDsa256s: return ServiceId::kSlhDsaSha2_256sSign;
+    case KeyKind::kSlhDsa256f: return ServiceId::kSlhDsaSha2_256fSign;
+    case KeyKind::kSlhDsaShake128s: return ServiceId::kSlhDsaShake128sSign;
+    case KeyKind::kSlhDsaShake128f: return ServiceId::kSlhDsaShake128fSign;
+    case KeyKind::kSlhDsaShake192s: return ServiceId::kSlhDsaShake192sSign;
+    case KeyKind::kSlhDsaShake192f: return ServiceId::kSlhDsaShake192fSign;
+    case KeyKind::kSlhDsaShake256s: return ServiceId::kSlhDsaShake256sSign;
+    case KeyKind::kSlhDsaShake256f: return ServiceId::kSlhDsaShake256fSign;
+    case KeyKind::kFnDsa512: return ServiceId::kFnDsa512Sign;
+    case KeyKind::kFnDsa1024: return ServiceId::kFnDsa1024Sign;
     case KeyKind::kMlKem512:
     case KeyKind::kMlKem768:
     case KeyKind::kMlKem1024:
+    case KeyKind::kHqc128:
+    case KeyKind::kHqc192:
+    case KeyKind::kHqc256:
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -87,16 +120,29 @@ Result<ServiceId> sign_service(KeyKind kind) noexcept {
 
 Result<ServiceId> encaps_service(u8 kind) noexcept {
   switch (static_cast<KeyKind>(kind)) {
-    case KeyKind::kMlKem512:
-      return ServiceId::kMlKem512Encaps;
-    case KeyKind::kMlKem768:
-      return ServiceId::kMlKem768Encaps;
-    case KeyKind::kMlKem1024:
-      return ServiceId::kMlKem1024Encaps;
+    case KeyKind::kMlKem512: return ServiceId::kMlKem512Encaps;
+    case KeyKind::kMlKem768: return ServiceId::kMlKem768Encaps;
+    case KeyKind::kMlKem1024: return ServiceId::kMlKem1024Encaps;
+    case KeyKind::kHqc128: return ServiceId::kHqc128Encaps;
+    case KeyKind::kHqc192: return ServiceId::kHqc192Encaps;
+    case KeyKind::kHqc256: return ServiceId::kHqc256Encaps;
     case KeyKind::kMlDsa44:
     case KeyKind::kMlDsa65:
     case KeyKind::kMlDsa87:
     case KeyKind::kSlhDsa128f:
+    case KeyKind::kSlhDsa128s:
+    case KeyKind::kSlhDsa192s:
+    case KeyKind::kSlhDsa192f:
+    case KeyKind::kSlhDsa256s:
+    case KeyKind::kSlhDsa256f:
+    case KeyKind::kSlhDsaShake128s:
+    case KeyKind::kSlhDsaShake128f:
+    case KeyKind::kSlhDsaShake192s:
+    case KeyKind::kSlhDsaShake192f:
+    case KeyKind::kSlhDsaShake256s:
+    case KeyKind::kSlhDsaShake256f:
+    case KeyKind::kFnDsa512:
+    case KeyKind::kFnDsa1024:
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -108,16 +154,29 @@ Result<ServiceId> encaps_service(u8 kind) noexcept {
 
 Result<ServiceId> decaps_service(KeyKind kind) noexcept {
   switch (kind) {
-    case KeyKind::kMlKem512:
-      return ServiceId::kMlKem512Decaps;
-    case KeyKind::kMlKem768:
-      return ServiceId::kMlKem768Decaps;
-    case KeyKind::kMlKem1024:
-      return ServiceId::kMlKem1024Decaps;
+    case KeyKind::kMlKem512: return ServiceId::kMlKem512Decaps;
+    case KeyKind::kMlKem768: return ServiceId::kMlKem768Decaps;
+    case KeyKind::kMlKem1024: return ServiceId::kMlKem1024Decaps;
+    case KeyKind::kHqc128: return ServiceId::kHqc128Decaps;
+    case KeyKind::kHqc192: return ServiceId::kHqc192Decaps;
+    case KeyKind::kHqc256: return ServiceId::kHqc256Decaps;
     case KeyKind::kMlDsa44:
     case KeyKind::kMlDsa65:
     case KeyKind::kMlDsa87:
     case KeyKind::kSlhDsa128f:
+    case KeyKind::kSlhDsa128s:
+    case KeyKind::kSlhDsa192s:
+    case KeyKind::kSlhDsa192f:
+    case KeyKind::kSlhDsa256s:
+    case KeyKind::kSlhDsa256f:
+    case KeyKind::kSlhDsaShake128s:
+    case KeyKind::kSlhDsaShake128f:
+    case KeyKind::kSlhDsaShake192s:
+    case KeyKind::kSlhDsaShake192f:
+    case KeyKind::kSlhDsaShake256s:
+    case KeyKind::kSlhDsaShake256f:
+    case KeyKind::kFnDsa512:
+    case KeyKind::kFnDsa1024:
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -152,7 +211,8 @@ Result<void> KeyServiceCommands::register_commands(
   constexpr std::array<protocol::CommandId, kCommandCount> ids = {
       kCommandKeygen,      kCommandSign,        kCommandVerify,
       kCommandExportPublic, kCommandKemEncaps, kCommandKemDecaps,
-      kCommandKeyRelease};
+      kCommandKeyRelease,  kCommandHash,        kCommandRandom,
+      kCommandLmsVerify,   kCommandHssVerify};
   for (usize index = 0U; index < ids.size(); ++index) {
     contexts_[index] = CommandContext{this, ids[index]};
     const Result<void> registered = router.register_handler(

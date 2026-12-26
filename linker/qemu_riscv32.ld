@@ -1,7 +1,7 @@
 /* Bare-metal linker script for qemu-system-riscv32 `virt` (RV32IMAC).
  *
  * qemu `virt` memory map used here:
- *   RAM           0x8000_0000  (qemu defaults to 128 MiB; this image claims 1 MiB)
+ *   RAM           0x8000_0000  (qemu defaults to 128 MiB; this image claims 2 MiB)
  *   UART0 16550   0x1000_0000  (driver in bsp/qemu_riscv32/uart16550.cpp)
  *   test finisher 0x0010_0000  (written by _start, exits qemu)
  *
@@ -20,7 +20,7 @@
 ENTRY(_start)
 
 /* Declared stack budget for this platform (ADR 0008). The value comes from
- * the single table in config/stack_budgets.txt (320 KiB for qemu_riscv32) and
+ * the single table in config/stack_budgets.txt (320 KiB for qemu_riscv32; FN-DSA keygen workspace regression pending) and
  * the 64 KiB floor stays asserted. A stack measurement image may enlarge the
  * reservation through _stack_measure_size for instrumentation only; it is
  * not the budget. */
@@ -30,7 +30,7 @@ _stack_size = DEFINED(_stack_measure_size) ? _stack_measure_size : _stack_budget
 MEMORY
 {
     RAM (rwx) : ORIGIN = 0x80000000,
-                LENGTH = DEFINED(_ram_measure_length) ? _ram_measure_length : 1M
+                LENGTH = DEFINED(_ram_measure_length) ? _ram_measure_length : 2M
 }
 
 SECTIONS
@@ -99,7 +99,7 @@ SECTIONS
         _estack_guard = .;
     } > RAM
 
-    /* Platform stack (320 KiB for qemu_riscv32), growing down from _estack. */
+    /* Platform stack (320 KiB for qemu_riscv32; FN-DSA keygen workspace regression pending), growing down from _estack. */
     .stack (NOLOAD) : ALIGN(16)
     {
         _sstack = .;

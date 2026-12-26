@@ -42,12 +42,13 @@
 // and on every error path. Only public data (public/encapsulation keys,
 // signatures, ciphertexts) is ever written to a caller buffer.
 //
-// LMS/HSS signing is not wired: PQCore's C ABI exports verification only, and
-// the HSS P0 key-reuse rule defers any stateful signing service until the
-// remediation lands. FN-DSA and HQC exist in PQCore only as Rust crates with
-// no C ABI export: the no_std RISC-V shim exports them as pqfw_shim_* entries
-// for measurement, marked non-approved, but they are not in the engine table
-// or this service layer, and they are never described as approved.
+// LMS/HSS signing is never wired: PQCore's C ABI exports verification only,
+// and the HSS P0 rule defers any stateful signing service until remediation
+// lands. LMS/HSS verify are exposed as stateless verification services (no
+// secret key material, no vault handle). FN-DSA and HQC are exported by the
+// authoritative PQCore C ABI; they are routed here but remain non-approved in
+// service-indicator semantics (experimental). SLH-DSA covers all 12 FIPS 205
+// parameter sets plus SHA2-128f hash-sign/hash-verify.
 //
 // Entropy is declared through the module before every randomized operation.
 // A refused declaration (or a PQCore entropy failure) latches the service,
@@ -66,9 +67,9 @@
 namespace pqfw {
 namespace crypto {
 
-// Wire-selectable kinds keep their protocol values (1-8): the command
-// protocol sends these numbers. Provisioning-internal kinds start at 0x80
-// and are never accepted from the wire.
+// Wire-selectable kinds keep their protocol values (1-8 stable): the command
+// protocol sends these numbers. New kinds extend the range; provisioning-
+// internal kinds start at 0x80 and are never accepted from the wire.
 enum class KeyKind : u32 {
   kMlDsa65 = 1,
   kMlDsa87 = 2,
@@ -77,7 +78,23 @@ enum class KeyKind : u32 {
   kMlDsa44 = 5,
   kMlKem512 = 6,
   kMlKem1024 = 7,
-  kSlhDsa128f = 8,
+  kSlhDsa128f = 8,   // SHA2-128f (legacy wire value kept)
+  kSlhDsa128s = 9,
+  kSlhDsa192s = 10,
+  kSlhDsa192f = 11,
+  kSlhDsa256s = 12,
+  kSlhDsa256f = 13,
+  kSlhDsaShake128s = 14,
+  kSlhDsaShake128f = 15,
+  kSlhDsaShake192s = 16,
+  kSlhDsaShake192f = 17,
+  kSlhDsaShake256s = 18,
+  kSlhDsaShake256f = 19,
+  kFnDsa512 = 20,
+  kFnDsa1024 = 21,
+  kHqc128 = 22,
+  kHqc192 = 23,
+  kHqc256 = 24,
   kJournalMac = 0x80,
   kKek = 0x81,
   kAttestation = 0x82,
@@ -98,8 +115,40 @@ constexpr usize public_key_bytes(KeyKind kind) noexcept {
       return static_cast<usize>(abi::kPqcoreMlkem768EncapsulationKeyBytes);
     case KeyKind::kMlKem1024:
       return static_cast<usize>(abi::kPqcoreMlkem1024EncapsulationKeyBytes);
+    case KeyKind::kSlhDsa128s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa128sPublicKeyBytes);
     case KeyKind::kSlhDsa128f:
       return static_cast<usize>(abi::kPqcoreSlhdsa128fPublicKeyBytes);
+    case KeyKind::kSlhDsa192s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa192sPublicKeyBytes);
+    case KeyKind::kSlhDsa192f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa192fPublicKeyBytes);
+    case KeyKind::kSlhDsa256s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa256sPublicKeyBytes);
+    case KeyKind::kSlhDsa256f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa256fPublicKeyBytes);
+    case KeyKind::kSlhDsaShake128s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa128sPublicKeyBytes);
+    case KeyKind::kSlhDsaShake128f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa128fPublicKeyBytes);
+    case KeyKind::kSlhDsaShake192s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa192sPublicKeyBytes);
+    case KeyKind::kSlhDsaShake192f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa192fPublicKeyBytes);
+    case KeyKind::kSlhDsaShake256s:
+      return static_cast<usize>(abi::kPqcoreSlhdsa256sPublicKeyBytes);
+    case KeyKind::kSlhDsaShake256f:
+      return static_cast<usize>(abi::kPqcoreSlhdsa256fPublicKeyBytes);
+    case KeyKind::kFnDsa512:
+      return static_cast<usize>(abi::kPqcoreFndsa512PublicKeyBytes);
+    case KeyKind::kFnDsa1024:
+      return static_cast<usize>(abi::kPqcoreFndsa1024PublicKeyBytes);
+    case KeyKind::kHqc128:
+      return static_cast<usize>(abi::kPqcoreHqc128EncapsulationKeyBytes);
+    case KeyKind::kHqc192:
+      return static_cast<usize>(abi::kPqcoreHqc192EncapsulationKeyBytes);
+    case KeyKind::kHqc256:
+      return static_cast<usize>(abi::kPqcoreHqc256EncapsulationKeyBytes);
     case KeyKind::kSharedSecret:
     case KeyKind::kJournalMac:
     case KeyKind::kKek:
@@ -162,9 +211,9 @@ class KeyVault {
 
 class PqcoreKeyService final : public ICryptoBackend {
  public:
-  // Largest public key of any bound algorithm (ML-DSA-87).
+  // Largest public/encapsulation key of any bound algorithm (HQC-256 ek).
   static constexpr usize kMaxPublicKeyBytes =
-      static_cast<usize>(abi::kPqcoreMldsa87PublicKeyBytes);
+      static_cast<usize>(abi::kPqcoreHqc256EncapsulationKeyBytes);
 
   constexpr PqcoreKeyService() noexcept
       : api_(nullptr), module_(0U), vault_(nullptr), entropy_class_(0U),
@@ -221,6 +270,7 @@ class PqcoreKeyService final : public ICryptoBackend {
   };
 
   struct SlhdsaParams {
+    KeyKind kind;
     u32 public_key_bytes;
     u32 secret_key_bytes;
     u32 signature_bytes;
@@ -229,11 +279,33 @@ class PqcoreKeyService final : public ICryptoBackend {
     decltype(&abi::pqcore_slhdsa128f_verify) verify;
   };
 
+  struct FndsaParams {
+    KeyKind kind;
+    u32 public_key_bytes;
+    u32 secret_key_bytes;
+    u32 signature_bytes;
+    decltype(&abi::pqcore_fndsa512_keygen) keygen;
+    decltype(&abi::pqcore_fndsa512_sign) sign;
+    decltype(&abi::pqcore_fndsa512_verify) verify;
+  };
+
+  struct HqcParams {
+    KeyKind kind;
+    u32 encapsulation_key_bytes;
+    u32 decapsulation_key_bytes;
+    u32 ciphertext_bytes;
+    decltype(&abi::pqcore_hqc128_keygen) keygen;
+    decltype(&abi::pqcore_hqc128_encaps) encaps;
+    decltype(&abi::pqcore_hqc128_decaps) decaps;
+  };
+
   [[nodiscard]] Result<void> declare_entropy() noexcept;
   [[nodiscard]] Error record_error(Error error) noexcept;
   [[nodiscard]] MldsaParams mldsa_params(KeyKind kind) const noexcept;
   [[nodiscard]] MlkemParams mlkem_params(KeyKind kind) const noexcept;
-  [[nodiscard]] SlhdsaParams slhdsa_params() const noexcept;
+  [[nodiscard]] SlhdsaParams slhdsa_params(KeyKind kind) const noexcept;
+  [[nodiscard]] FndsaParams fndsa_params(KeyKind kind) const noexcept;
+  [[nodiscard]] HqcParams hqc_params(KeyKind kind) const noexcept;
 
   [[nodiscard]] Result<void> mldsa_keygen(KeyKind kind, ByteSpan out,
                                           u32& written) noexcept;
@@ -247,11 +319,36 @@ class PqcoreKeyService final : public ICryptoBackend {
                                           ByteSpan out, u32& written) noexcept;
   [[nodiscard]] Result<void> mlkem_decaps(KeyKind kind, ConstByteSpan in,
                                           ByteSpan out, u32& written) noexcept;
-  [[nodiscard]] Result<void> slhdsa_keygen(ByteSpan out, u32& written) noexcept;
-  [[nodiscard]] Result<void> slhdsa_sign(ConstByteSpan in, ByteSpan out,
-                                         u32& written) noexcept;
-  [[nodiscard]] Result<void> slhdsa_verify(ConstByteSpan in, ByteSpan out,
+  [[nodiscard]] Result<void> slhdsa_keygen(KeyKind kind, ByteSpan out,
                                            u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_sign(KeyKind kind, ConstByteSpan in,
+                                         ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_verify(KeyKind kind, ConstByteSpan in,
+                                           ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_hash_sign(ConstByteSpan in, ByteSpan out,
+                                              u32& written) noexcept;
+  [[nodiscard]] Result<void> slhdsa_hash_verify(ConstByteSpan in, ByteSpan out,
+                                                u32& written) noexcept;
+  [[nodiscard]] Result<void> fndsa_keygen(KeyKind kind, ByteSpan out,
+                                          u32& written) noexcept;
+  [[nodiscard]] Result<void> fndsa_sign(KeyKind kind, ConstByteSpan in,
+                                        ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> fndsa_verify(KeyKind kind, ConstByteSpan in,
+                                          ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> hqc_keygen(KeyKind kind, ByteSpan out,
+                                        u32& written) noexcept;
+  [[nodiscard]] Result<void> hqc_encaps(KeyKind kind, ConstByteSpan in,
+                                        ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> hqc_decaps(KeyKind kind, ConstByteSpan in,
+                                        ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> hash_digest(ServiceId id, ConstByteSpan in,
+                                         ByteSpan out, u32& written) noexcept;
+  [[nodiscard]] Result<void> random_bytes(ConstByteSpan in, ByteSpan out,
+                                          u32& written) noexcept;
+  [[nodiscard]] Result<void> lms_verify(ConstByteSpan in, ByteSpan out,
+                                        u32& written) noexcept;
+  [[nodiscard]] Result<void> hss_verify(ConstByteSpan in, ByteSpan out,
+                                        u32& written) noexcept;
   [[nodiscard]] Result<void> key_export_public(ConstByteSpan in, ByteSpan out,
                                                u32& written) noexcept;
   [[nodiscard]] Result<void> key_release(ConstByteSpan in, ByteSpan out,

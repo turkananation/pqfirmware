@@ -124,6 +124,7 @@ RV32_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	src/app/attestation_service.cpp src/app/command_session.cpp \
 	src/app/key_service_commands.cpp \
+	src/app/crypto_self_exercise.cpp \
 	src/crypto/crypto_service.cpp src/crypto/key_slot_table.cpp \
 	src/crypto/pqcore_key_service.cpp \
 	src/protocol/command_router.cpp src/protocol/frame_codec.cpp \
@@ -165,6 +166,7 @@ RV64_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
 	bsp/qemu_riscv64/startup.cpp bsp/qemu_riscv64/boot.cpp \
+	src/app/crypto_self_exercise.cpp \
 	bsp/common/pqcore_shim_engine.cpp bsp/common/pqcore_shim_support.cpp \
 	bsp/qemu_riscv32/uart16550.cpp bsp/sim_host/freestanding_support.cpp
 RV64_OBJECTS := $(patsubst %.cpp,$(RV64_BUILD)/%.o,$(RV64_SOURCES))

@@ -56,6 +56,16 @@ extern "C" int pqfw_app_transport_init(
 extern "C" void pqfw_app_transport_feed(const pqfw::u8* data,
                                        pqfw::u32 length);
 extern "C" pqfw::u32 pqfw_app_transport_responses();
+using SelfExerciseLogFn = void (*)(void* ctx, const char* msg) noexcept;
+struct PqfwSelfExerciseSummary {
+  pqfw::u32 passed;
+  pqfw::u32 failed;
+  pqfw::u32 skipped;
+  pqfw::i32 first_error;
+};
+extern "C" int pqfw_app_crypto_self_exercise(
+    const pqfw::abi::PqcoreEngineApi* api, pqfw::abi::PqcoreModule module,
+    SelfExerciseLogFn log, void* log_ctx, PqfwSelfExerciseSummary* out) noexcept;
 
 namespace {
 
@@ -437,6 +447,24 @@ extern "C" int pqfw_boot_main() {
   }
   uart.write("secure boot fail-closed: PASS (null engine refused)\n");
 
+#if defined(PQFW_STACK_MEASURE)
+  // Measurement image: capture per-operation stack matrix before
+  // transport/self-exercise so numbers are available under TCG.
+  {
+    pqfw::bsp::QemuTestEntropy test_entropy;
+    if (pqfw_app_entropy_check(&engine, &test_entropy) != 0) {
+      uart.write("entropy: FAIL (DRBG check)\n");
+      return 1;
+    }
+    uart.write("entropy: test source OK, DRBG operational: PASS\n");
+    uart.write("measure: shim operation matrix\n");
+    pqfw::bsp::run_shim_measurement(uart);
+    uart.write("measure: DONE\n");
+    uart.drain();
+    return 0;
+  }
+#endif
+
   // Framed UART command transport driven through the command router. The
   // signer is the test LMS key; every quote signature is verified on target
   // before it is sent. With no stdin input the pump ends at its idle timeout.
@@ -477,6 +505,32 @@ extern "C" int pqfw_boot_main() {
     return 1;
   }
   uart.write("entropy: test source OK, DRBG operational: PASS\n");
+
+  // Sequential crypto self-exercise (all ABI-exposed shim algos, one at a time).
+  // Static scratch; zeroized between ops. Not a validation/certification claim.
+  {
+    auto log = [](void* ctx, const char* msg) noexcept {
+      auto* u = static_cast<pqfw::bsp::Uart16550*>(ctx);
+      u->write("selftest: ");
+      u->write(msg);
+      u->write("\n");
+    };
+    PqfwSelfExerciseSummary summary{};
+    static_cast<void>(
+        pqfw_app_crypto_self_exercise(&engine, 0U, +log, &uart, &summary));
+    uart.write("selftest: summary pass=");
+    uart.write_hex(summary.passed);
+    uart.write(" fail=");
+    uart.write_hex(summary.failed);
+    uart.write(" skip=");
+    uart.write_hex(summary.skipped);
+    uart.write("\n");
+    if (summary.failed != 0U) {
+      uart.write("selftest: FAIL\n");
+      return 1;
+    }
+    uart.write("selftest: PASS\n");
+  }
 
   // Trap vector, timer interrupt, windowed watchdog and fault routing.
   if (!pqfw::bsp::run_trap_self_test(uart)) {

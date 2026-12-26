@@ -144,7 +144,7 @@
         "command": "make -f Makefile.pqfw run-firmware-riscv32-measure",
         "operations": 61
       },
-      "budget_source": "config/stack_budgets.txt (ADR 0008 platform table): qemu_riscv32 327,680 B",
+      "budget_source": "config/stack_budgets.txt (ADR 0008 platform table): qemu_riscv32 327,680 B (FN-DSA keygen workspace regression; ML-DSA verify/HQC now under 64K)",
       "declared_budget_bytes": 327680,
       "enforce_budget": true,
       "expected_over_budget": [],

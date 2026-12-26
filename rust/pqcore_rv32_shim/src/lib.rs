@@ -3,21 +3,31 @@
 //!
 //! The full PQCore C ABI (`pqcore-ffi`) pulls in the std platform and cannot
 //! be linked into a `-nostdlib` image. This crate links the portable no_std
-//! PQCore algorithm crates directly and exports the C ABI subset the firmware
-//! engine table binds:
+//! PQCore algorithm crates directly and exports the authoritative PQCore C
+//! ABI surface the firmware engine table binds:
 //!
-//! - module lifecycle stubs, SHA-256 / SHA3-256, random bytes (HMAC_DRBG
-//!   SP 800-90A seeded from the firmware entropy callback);
+//! - module lifecycle stubs, SHA-256 / SHA3-256, SHAKE128 / SHAKE256,
+//!   Keccak-f[1600] permute, random bytes (HMAC_DRBG SP 800-90A seeded
+//!   solely through the C ABI: `instantiate_drbg` / `reseed` /
+//!   `set_entropy_callback` caller seed material);
 //! - ML-DSA 44/65/87 keygen/sign/verify, ML-KEM 512/768/1024
-//!   keygen/encaps/decaps, SLH-DSA-SHA2-128f keygen/sign/verify;
+//!   keygen/encaps/decaps/export_public;
+//! - SLH-DSA: all 12 SHA2/SHAKE variants keygen/sign/verify, plus
+//!   SHA2-128f pre-hash sign/verify (HashSLH-DSA);
+//! - FN-DSA-512/1024 keygen/sign/verify and HQC-128/192/256
+//!   keygen/encaps/decaps (experimental, authoritative ABI names);
 //! - LMS/HSS verification and the HSS level count.
 //!
-//! The experimental FN-DSA-512/1024 and HQC-128/192/256 crates have no PQCore
-//! C ABI entry; they are exported as `pqfw_shim_*` functions, marked
+//! The extra SHA-384/512 and SHA3-384/512 hashes have no authoritative ABI
+//! entry; they are exported as `pqfw_shim_*` shim extensions, marked
 //! non-approved in their service output, and are never claimed approved.
 //!
 //! Every export refuses with a typed error when its known stack need cannot
-//! fit the declared platform budget (64 KiB floor). This is a bring-up binding, not a validated
+//! fit the declared platform budget (64 KiB floor). Operations with large
+//! working sets run through caller-owned workspace types backed by a static
+//! BSS scratch behind a fail-closed lease (see [`workspace`]), so the stack
+//! frame of every operation stays inside the budget while the RAM cost of
+//! the scratch stays visible in the image's BSS. This is a bring-up binding, not a validated
 //! module: the service indicator is always non-approved. The C++ side keeps
 //! the fail-closed engine-table contract.
 
@@ -32,6 +42,7 @@ mod measure;
 mod ops;
 mod rng;
 mod stack;
+mod workspace;
 
 #[cfg(not(test))]
 use core::panic::PanicInfo;

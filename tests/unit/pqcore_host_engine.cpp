@@ -26,17 +26,39 @@ const abi::PqcoreEngineApi& engine_api() {
     table.module_destroy = &abi::pqcore_module_destroy;
     table.module_state = &abi::pqcore_module_state;
     table.module_integrity_check = &abi::pqcore_module_integrity_check;
+    table.module_integrity_check_embedded = &abi::pqcore_module_integrity_check_embedded;
     table.module_self_test = &abi::pqcore_module_self_test;
     table.module_instantiate_drbg = &abi::pqcore_module_instantiate_drbg;
-    table.module_declare_entropy_source = &abi::pqcore_module_declare_entropy_source;
     table.module_finalize = &abi::pqcore_module_finalize;
+    table.module_declare_entropy_source = &abi::pqcore_module_declare_entropy_source;
     table.module_sha256 = &abi::pqcore_module_sha256;
     table.module_sha3_256 = &abi::pqcore_module_sha3_256;
+    table.module_shake128 = &abi::pqcore_module_shake128;
+    table.module_shake256 = &abi::pqcore_module_shake256;
+    table.module_keccak_permute = &abi::pqcore_module_keccak_permute;
+    table.module_set_entropy_callback = &abi::pqcore_module_set_entropy_callback;
     table.module_random_bytes = &abi::pqcore_module_random_bytes;
+    table.module_reseed = &abi::pqcore_module_reseed;
     table.module_zeroize = &abi::pqcore_module_zeroize;
     table.module_last_error = &abi::pqcore_module_last_error;
-    table.module_integrity_check_embedded = &abi::pqcore_module_integrity_check_embedded;
-    table.module_reseed = &abi::pqcore_module_reseed;
+    table.fndsa512_keygen = &abi::pqcore_fndsa512_keygen;
+    table.fndsa512_sign = &abi::pqcore_fndsa512_sign;
+    table.fndsa512_verify = &abi::pqcore_fndsa512_verify;
+    table.fndsa1024_keygen = &abi::pqcore_fndsa1024_keygen;
+    table.fndsa1024_sign = &abi::pqcore_fndsa1024_sign;
+    table.fndsa1024_verify = &abi::pqcore_fndsa1024_verify;
+    table.hqc128_keygen = &abi::pqcore_hqc128_keygen;
+    table.hqc128_encaps = &abi::pqcore_hqc128_encaps;
+    table.hqc128_decaps = &abi::pqcore_hqc128_decaps;
+    table.hqc192_keygen = &abi::pqcore_hqc192_keygen;
+    table.hqc192_encaps = &abi::pqcore_hqc192_encaps;
+    table.hqc192_decaps = &abi::pqcore_hqc192_decaps;
+    table.hqc256_keygen = &abi::pqcore_hqc256_keygen;
+    table.hqc256_encaps = &abi::pqcore_hqc256_encaps;
+    table.hqc256_decaps = &abi::pqcore_hqc256_decaps;
+    table.lms_verify = &abi::pqcore_lms_verify;
+    table.hss_verify = &abi::pqcore_hss_verify;
+    table.hss_public_key_levels = &abi::pqcore_hss_public_key_levels;
     table.mldsa44_keygen = &abi::pqcore_mldsa44_keygen;
     table.mldsa44_sign = &abi::pqcore_mldsa44_sign;
     table.mldsa44_verify = &abi::pqcore_mldsa44_verify;
@@ -55,16 +77,52 @@ const abi::PqcoreEngineApi& engine_api() {
     table.mlkem1024_keygen = &abi::pqcore_mlkem1024_keygen;
     table.mlkem1024_encaps = &abi::pqcore_mlkem1024_encaps;
     table.mlkem1024_decaps = &abi::pqcore_mlkem1024_decaps;
+    table.mlkem512_export_public = &abi::pqcore_mlkem512_export_public;
+    table.mlkem768_export_public = &abi::pqcore_mlkem768_export_public;
+    table.mlkem1024_export_public = &abi::pqcore_mlkem1024_export_public;
+    table.slhdsa128s_keygen = &abi::pqcore_slhdsa128s_keygen;
+    table.slhdsa128s_sign = &abi::pqcore_slhdsa128s_sign;
+    table.slhdsa128s_verify = &abi::pqcore_slhdsa128s_verify;
     table.slhdsa128f_keygen = &abi::pqcore_slhdsa128f_keygen;
     table.slhdsa128f_sign = &abi::pqcore_slhdsa128f_sign;
     table.slhdsa128f_verify = &abi::pqcore_slhdsa128f_verify;
-    table.lms_verify = &abi::pqcore_lms_verify;
-    table.hss_verify = &abi::pqcore_hss_verify;
-    table.hss_public_key_levels = &abi::pqcore_hss_public_key_levels;
+    table.slhdsa192s_keygen = &abi::pqcore_slhdsa192s_keygen;
+    table.slhdsa192s_sign = &abi::pqcore_slhdsa192s_sign;
+    table.slhdsa192s_verify = &abi::pqcore_slhdsa192s_verify;
+    table.slhdsa192f_keygen = &abi::pqcore_slhdsa192f_keygen;
+    table.slhdsa192f_sign = &abi::pqcore_slhdsa192f_sign;
+    table.slhdsa192f_verify = &abi::pqcore_slhdsa192f_verify;
+    table.slhdsa256s_keygen = &abi::pqcore_slhdsa256s_keygen;
+    table.slhdsa256s_sign = &abi::pqcore_slhdsa256s_sign;
+    table.slhdsa256s_verify = &abi::pqcore_slhdsa256s_verify;
+    table.slhdsa256f_keygen = &abi::pqcore_slhdsa256f_keygen;
+    table.slhdsa256f_sign = &abi::pqcore_slhdsa256f_sign;
+    table.slhdsa256f_verify = &abi::pqcore_slhdsa256f_verify;
+    table.slhdsa_shake128s_keygen = &abi::pqcore_slhdsa_shake128s_keygen;
+    table.slhdsa_shake128s_sign = &abi::pqcore_slhdsa_shake128s_sign;
+    table.slhdsa_shake128s_verify = &abi::pqcore_slhdsa_shake128s_verify;
+    table.slhdsa_shake128f_keygen = &abi::pqcore_slhdsa_shake128f_keygen;
+    table.slhdsa_shake128f_sign = &abi::pqcore_slhdsa_shake128f_sign;
+    table.slhdsa_shake128f_verify = &abi::pqcore_slhdsa_shake128f_verify;
+    table.slhdsa_shake192s_keygen = &abi::pqcore_slhdsa_shake192s_keygen;
+    table.slhdsa_shake192s_sign = &abi::pqcore_slhdsa_shake192s_sign;
+    table.slhdsa_shake192s_verify = &abi::pqcore_slhdsa_shake192s_verify;
+    table.slhdsa_shake192f_keygen = &abi::pqcore_slhdsa_shake192f_keygen;
+    table.slhdsa_shake192f_sign = &abi::pqcore_slhdsa_shake192f_sign;
+    table.slhdsa_shake192f_verify = &abi::pqcore_slhdsa_shake192f_verify;
+    table.slhdsa_shake256s_keygen = &abi::pqcore_slhdsa_shake256s_keygen;
+    table.slhdsa_shake256s_sign = &abi::pqcore_slhdsa_shake256s_sign;
+    table.slhdsa_shake256s_verify = &abi::pqcore_slhdsa_shake256s_verify;
+    table.slhdsa_shake256f_keygen = &abi::pqcore_slhdsa_shake256f_keygen;
+    table.slhdsa_shake256f_sign = &abi::pqcore_slhdsa_shake256f_sign;
+    table.slhdsa_shake256f_verify = &abi::pqcore_slhdsa_shake256f_verify;
+    table.slhdsa128f_hash_sign = &abi::pqcore_slhdsa128f_hash_sign;
+    table.slhdsa128f_hash_verify = &abi::pqcore_slhdsa128f_hash_verify;
     return table;
   }();
   return api;
 }
+
 
 Result<void> bring_up_operational_module() noexcept {
   const abi::PqcoreEngineApi& api = engine_api();
@@ -115,9 +173,7 @@ Result<void> bring_up_operational_module() noexcept {
 
 }  // namespace
 
-bool host_engine_available() noexcept {
-  return true;
-}
+bool host_engine_available() noexcept { return true; }
 
 Result<void> host_engine_init() noexcept {
   if (g_initialized) {
@@ -139,13 +195,9 @@ void host_engine_shutdown() noexcept {
   g_initialized = false;
 }
 
-const abi::PqcoreEngineApi* host_engine_api() noexcept {
-  return &engine_api();
-}
+const abi::PqcoreEngineApi* host_engine_api() noexcept { return &engine_api(); }
 
-abi::PqcoreModule host_engine_module() noexcept {
-  return g_module;
-}
+abi::PqcoreModule host_engine_module() noexcept { return g_module; }
 
 Result<abi::PqcoreModule> host_engine_create_self_test_module() noexcept {
   const abi::PqcoreEngineApi& api = engine_api();
@@ -166,7 +218,8 @@ Result<abi::PqcoreModule> host_engine_create_self_test_module() noexcept {
 
 Result<void> host_engine_destroy_module(abi::PqcoreModule module) noexcept {
   const abi::PqcoreError error = engine_api().module_destroy(module);
-  return (error.code == abi::kPqcoreOk) ? Result<void>{} : Result<void>{Error::kInternal};
+  return (error.code == abi::kPqcoreOk) ? Result<void>{}
+                                        : Result<void>{Error::kInternal};
 }
 
 }  // namespace test
@@ -198,4 +251,4 @@ Result<void> host_engine_destroy_module(abi::PqcoreModule /*module*/) noexcept {
 }  // namespace test
 }  // namespace pqfw
 
-#endif  // PQFW_HAVE_PQCORE
+#endif

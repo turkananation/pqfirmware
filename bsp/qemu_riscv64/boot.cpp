@@ -35,6 +35,16 @@ extern "C" int pqfw_app_verify_image(const pqfw::abi::PqcoreEngineApi* api,
                                     const pqfw::u8* public_key,
                                     pqfw::u32 public_key_len,
                                     pqfw::u32 expected_sku_mask);
+using SelfExerciseLogFn = void (*)(void* ctx, const char* msg) noexcept;
+struct PqfwSelfExerciseSummary {
+  pqfw::u32 passed;
+  pqfw::u32 failed;
+  pqfw::u32 skipped;
+  pqfw::i32 first_error;
+};
+extern "C" int pqfw_app_crypto_self_exercise(
+    const pqfw::abi::PqcoreEngineApi* api, pqfw::abi::PqcoreModule module,
+    SelfExerciseLogFn log, void* log_ctx, PqfwSelfExerciseSummary* out) noexcept;
 
 namespace {
 
@@ -191,6 +201,44 @@ extern "C" int pqfw_boot_main() {
     return 1;
   }
   uart.write("entropy: test source OK, DRBG operational: PASS\n");
+
+#if defined(PQFW_STACK_MEASURE)
+  // Measurement image: capture the per-operation stack matrix before the
+  // slow self-exercise so the numbers are available even when the full
+  // exercise is impractical under TCG. The self-exercise remains the
+  // evidence path in the normal (non-measure) image.
+  uart.write("measure: shim operation matrix\n");
+  pqfw::bsp::run_shim_measurement(uart);
+  uart.write("measure: DONE\n");
+  uart.drain();
+  return 0;
+#endif
+
+  // Sequential crypto self-exercise (all ABI-exposed shim algos, one at a time).
+  // Static scratch; zeroized between ops. Not a validation/certification claim.
+  {
+    auto log = [](void* ctx, const char* msg) noexcept {
+      auto* u = static_cast<pqfw::bsp::Uart16550*>(ctx);
+      u->write("selftest: ");
+      u->write(msg);
+      u->write("\n");
+    };
+    PqfwSelfExerciseSummary summary{};
+    static_cast<void>(
+        pqfw_app_crypto_self_exercise(&engine, 0U, +log, &uart, &summary));
+    uart.write("selftest: summary pass=");
+    uart.write_hex(summary.passed);
+    uart.write(" fail=");
+    uart.write_hex(summary.failed);
+    uart.write(" skip=");
+    uart.write_hex(summary.skipped);
+    uart.write("\n");
+    if (summary.failed != 0U) {
+      uart.write("selftest: FAIL\n");
+      return 1;
+    }
+    uart.write("selftest: PASS\n");
+  }
 
   const int code = pqfw_app_main();
   if (code == 0) {

@@ -5,9 +5,9 @@
 // for both RV32IMAC and RV64GC).
 //
 // The full PQCore C ABI needs the std platform, so the freestanding images
-// link the shim instead: a no_std static library exporting the ABI subset
-// mirrored in pqcore_ffi.hpp plus the experimental FN-DSA/HQC entry points
-// that have no C ABI. This table binds every member the ABI mirror declares.
+// link the shim instead: a no_std static library exporting the authoritative
+// ABI names mirrored in pqcore_ffi.hpp. This table binds every member the
+// ABI mirror declares.
 //
 // Every shim entry reports a non-approved service indicator: it performs no
 // module lifecycle, self-tests or validation. The C++ providers keep the

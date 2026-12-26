@@ -18,11 +18,20 @@
 //   0x0012 verify        kind u8 || public key || signature || message
 //                                                             -> status byte (0)
 //   0x0013 export-public handle u32                           -> public key
-//   0x0014 kem-encaps    encapsulation key u32                -> handle u32 || ciphertext
+//   0x0014 kem-encaps    kind u8 || encapsulation key          -> handle u32 || ciphertext
 //   0x0015 kem-decaps    handle u32 || ciphertext             -> handle u32
 //   0x0016 key-release   handle u32                           -> status byte (0)
+//   0x0017 hash          selector u8 || payload               -> digest
+//   0x0018 random        out_len u32 LE (or empty)            -> random bytes
+//   0x0019 lms-verify    pk_len u32||sig_len u32||pk||sig||msg -> status byte (0)
+//   0x001A hss-verify    pk_len u32||sig_len u32||pk||sig||msg -> status byte (0)
 //
-// kind: 1 = ML-DSA-65, 2 = ML-DSA-87, 3 = ML-KEM-768.
+// kind: 1=ML-DSA-65,2=ML-DSA-87,3=ML-KEM-768,4=shared-secret(internal),
+// 5=ML-DSA-44,6=ML-KEM-512,7=ML-KEM-1024,8=SLH-DSA-SHA2-128f,
+// 9=SLH-128s,10=SLH-192s,11=SLH-192f,12=SLH-256s,13=SLH-256f,
+// 14=SLH-SHAKE-128s,15=SLH-SHAKE-128f,16=SLH-SHAKE-192s,17=SLH-SHAKE-192f,
+// 18=SLH-SHAKE-256s,19=SLH-SHAKE-256f,20=FN-DSA-512,21=FN-DSA-1024,
+// 22=HQC-128,23=HQC-192,24=HQC-256. (LMS/HSS signing never exposed.)
 //
 // The session's ReplayWindow runs before dispatch, so every command above is
 // covered by the same replay and rollback policy as echo/version/quote.
@@ -45,10 +54,15 @@ inline constexpr protocol::CommandId kCommandExportPublic = 0x0013U;
 inline constexpr protocol::CommandId kCommandKemEncaps = 0x0014U;
 inline constexpr protocol::CommandId kCommandKemDecaps = 0x0015U;
 inline constexpr protocol::CommandId kCommandKeyRelease = 0x0016U;
+// Stateless services (no vault handle). Added without renumbering existing IDs.
+inline constexpr protocol::CommandId kCommandHash = 0x0017U;
+inline constexpr protocol::CommandId kCommandRandom = 0x0018U;
+inline constexpr protocol::CommandId kCommandLmsVerify = 0x0019U;
+inline constexpr protocol::CommandId kCommandHssVerify = 0x001AU;
 
 class KeyServiceCommands {
  public:
-  static constexpr usize kCommandCount = 7U;
+  static constexpr usize kCommandCount = 11U;
 
   constexpr KeyServiceCommands() noexcept : service_(nullptr), vault_(nullptr),
                                             contexts_{} {}
@@ -101,6 +115,14 @@ class KeyServiceCommands {
                                       ByteSpan response) noexcept;
   [[nodiscard]] Result<u32> key_release(ConstByteSpan request,
                                        ByteSpan response) noexcept;
+  [[nodiscard]] Result<u32> hash(ConstByteSpan request,
+                                ByteSpan response) noexcept;
+  [[nodiscard]] Result<u32> random(ConstByteSpan request,
+                                  ByteSpan response) noexcept;
+  [[nodiscard]] Result<u32> lms_verify(ConstByteSpan request,
+                                      ByteSpan response) noexcept;
+  [[nodiscard]] Result<u32> hss_verify(ConstByteSpan request,
+                                      ByteSpan response) noexcept;
 
   crypto::PqcoreKeyService* service_;
   crypto::KeyVault* vault_;

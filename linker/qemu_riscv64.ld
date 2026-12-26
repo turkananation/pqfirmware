@@ -1,7 +1,7 @@
 /* Bare-metal linker script for qemu-system-riscv64 `virt` (RV64GC).
  *
  * qemu `virt` memory map used here:
- *   RAM           0x8000_0000  (qemu defaults to 128 MiB; this image claims 1 MiB)
+ *   RAM           0x8000_0000  (qemu defaults to 128 MiB; this image claims 2 MiB)
  *   UART0 16550   0x1000_0000  (driver shared from bsp/qemu_riscv32)
  *   test finisher 0x0010_0000  (written by _start, exits qemu)
  *
@@ -33,7 +33,7 @@ _stack_size = DEFINED(_stack_measure_size) ? _stack_measure_size : _stack_budget
 MEMORY
 {
     RAM (rwx) : ORIGIN = 0x80000000,
-                LENGTH = DEFINED(_ram_measure_length) ? _ram_measure_length : 1M
+                LENGTH = DEFINED(_ram_measure_length) ? _ram_measure_length : 2M
 }
 
 SECTIONS
