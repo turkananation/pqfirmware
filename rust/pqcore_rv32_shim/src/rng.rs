@@ -30,9 +30,9 @@ use pqcore_drbg::HmacDrbg;
 use pqcore_types::{traits::Rbg, Error, Result};
 
 use crate::abi::{
-    input, output, set_service, PqcoreEntropyCallbackDescriptor, PqcoreError,
-    PqcoreServiceOutput, DETAIL_ENTROPY_CLASS, DETAIL_ENTROPY_DESCRIPTOR, DETAIL_NULL_POINTER,
-    PQCORE_ENTROPY_FAILURE, PQCORE_NOT_INITIALIZED,
+    input, output, set_service, PqcoreEntropyCallbackDescriptor, PqcoreError, PqcoreServiceOutput,
+    DETAIL_ENTROPY_CLASS, DETAIL_ENTROPY_DESCRIPTOR, DETAIL_NULL_POINTER, PQCORE_ENTROPY_FAILURE,
+    PQCORE_NOT_INITIALIZED,
 };
 
 /// Entropy bytes drawn per instantiation: 32 entropy + 16-byte nonce, the

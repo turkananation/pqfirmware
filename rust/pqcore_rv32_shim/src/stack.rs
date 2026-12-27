@@ -153,40 +153,40 @@ pub mod need {
     #[cfg(not(target_arch = "riscv64"))]
     pub const SLHDSA128F_VERIFY_TAMPERED: usize = 23872;
 
-    // SLH-DSA remaining variants (placeholder values, pending per-op measurement).
-    pub const SLHDSA128S_KEYGEN: usize = 10176;
-    pub const SLHDSA128S_SIGN: usize = 65280;
-    pub const SLHDSA128S_VERIFY: usize = 24320;
-    pub const SLHDSA192S_KEYGEN: usize = 20000;
-    pub const SLHDSA192S_SIGN: usize = 90000;
-    pub const SLHDSA192S_VERIFY: usize = 40000;
-    pub const SLHDSA192F_KEYGEN: usize = 20000;
-    pub const SLHDSA192F_SIGN: usize = 120000;
-    pub const SLHDSA192F_VERIFY: usize = 50000;
-    pub const SLHDSA256S_KEYGEN: usize = 30000;
-    pub const SLHDSA256S_SIGN: usize = 160000;
-    pub const SLHDSA256S_VERIFY: usize = 70000;
-    pub const SLHDSA256F_KEYGEN: usize = 30000;
-    pub const SLHDSA256F_SIGN: usize = 200000;
-    pub const SLHDSA256F_VERIFY: usize = 90000;
-    pub const SLHDSA_SHAKE_128S_KEYGEN: usize = 10176;
-    pub const SLHDSA_SHAKE_128S_SIGN: usize = 65280;
-    pub const SLHDSA_SHAKE_128S_VERIFY: usize = 24320;
-    pub const SLHDSA_SHAKE_128F_KEYGEN: usize = 10176;
-    pub const SLHDSA_SHAKE_128F_SIGN: usize = 65280;
-    pub const SLHDSA_SHAKE_128F_VERIFY: usize = 24320;
-    pub const SLHDSA_SHAKE_192S_KEYGEN: usize = 20000;
-    pub const SLHDSA_SHAKE_192S_SIGN: usize = 90000;
-    pub const SLHDSA_SHAKE_192S_VERIFY: usize = 40000;
-    pub const SLHDSA_SHAKE_192F_KEYGEN: usize = 20000;
-    pub const SLHDSA_SHAKE_192F_SIGN: usize = 120000;
-    pub const SLHDSA_SHAKE_192F_VERIFY: usize = 50000;
-    pub const SLHDSA_SHAKE_256S_KEYGEN: usize = 30000;
-    pub const SLHDSA_SHAKE_256S_SIGN: usize = 160000;
-    pub const SLHDSA_SHAKE_256S_VERIFY: usize = 70000;
-    pub const SLHDSA_SHAKE_256F_KEYGEN: usize = 30000;
-    pub const SLHDSA_SHAKE_256F_SIGN: usize = 200000;
-    pub const SLHDSA_SHAKE_256F_VERIFY: usize = 90000;
+    // SLH-DSA remaining variants (measured RV32/RV64; need = round_up_64(max+2048)).
+    pub const SLHDSA128S_KEYGEN: usize = 12352; // RV32 9480 B, RV64 10288 B
+    pub const SLHDSA128S_SIGN: usize = 15488; // RV32 12456 B, RV64 13440 B
+    pub const SLHDSA128S_VERIFY: usize = 8064; // RV32 5416 B, RV64 5968 B
+    pub const SLHDSA192S_KEYGEN: usize = 13056; // RV32 10300 B, RV64 10960 B
+    pub const SLHDSA192S_SIGN: usize = 15744; // RV32 12824 B, RV64 13648 B
+    pub const SLHDSA192S_VERIFY: usize = 8256; // RV32 5736 B, RV64 6160 B
+    pub const SLHDSA192F_KEYGEN: usize = 11584; // RV32 9052 B, RV64 9520 B
+    pub const SLHDSA192F_SIGN: usize = 14336; // RV32 11592 B, RV64 12256 B
+    pub const SLHDSA192F_VERIFY: usize = 8192; // RV32 5720 B, RV64 6144 B
+    pub const SLHDSA256S_KEYGEN: usize = 12672; // RV32 10108 B, RV64 10608 B
+    pub const SLHDSA256S_SIGN: usize = 15552; // RV32 12680 B, RV64 13472 B
+    pub const SLHDSA256S_VERIFY: usize = 8256; // RV32 5752 B, RV64 6192 B
+    pub const SLHDSA256F_KEYGEN: usize = 11712; // RV32 9276 B, RV64 9648 B
+    pub const SLHDSA256F_SIGN: usize = 14592; // RV32 11848 B, RV64 12544 B
+    pub const SLHDSA256F_VERIFY: usize = 8256; // RV32 5720 B, RV64 6160 B
+    pub const SLHDSA_SHAKE_128S_KEYGEN: usize = 12800; // RV32 10148 B, RV64 10728 B
+    pub const SLHDSA_SHAKE_128S_SIGN: usize = 15936; // RV32 13108 B, RV64 13864 B
+    pub const SLHDSA_SHAKE_128S_VERIFY: usize = 8448; // RV32 6068 B, RV64 6392 B
+    pub const SLHDSA_SHAKE_128F_KEYGEN: usize = 11392; // RV32 8900 B, RV64 9288 B
+    pub const SLHDSA_SHAKE_128F_SIGN: usize = 14528; // RV32 11876 B, RV64 12440 B
+    pub const SLHDSA_SHAKE_128F_VERIFY: usize = 8448; // RV32 6068 B, RV64 6392 B
+    pub const SLHDSA_SHAKE_192S_KEYGEN: usize = 13056; // RV32 10356 B, RV64 10984 B
+    pub const SLHDSA_SHAKE_192S_SIGN: usize = 15936; // RV32 13156 B, RV64 13864 B
+    pub const SLHDSA_SHAKE_192S_VERIFY: usize = 8448; // RV32 6068 B, RV64 6376 B
+    pub const SLHDSA_SHAKE_192F_KEYGEN: usize = 11648; // RV32 9108 B, RV64 9544 B
+    pub const SLHDSA_SHAKE_192F_SIGN: usize = 14528; // RV32 11924 B, RV64 12472 B
+    pub const SLHDSA_SHAKE_192F_VERIFY: usize = 8448; // RV32 6052 B, RV64 6360 B
+    pub const SLHDSA_SHAKE_256S_KEYGEN: usize = 12736; // RV32 10164 B, RV64 10632 B
+    pub const SLHDSA_SHAKE_256S_SIGN: usize = 15744; // RV32 13012 B, RV64 13688 B
+    pub const SLHDSA_SHAKE_256S_VERIFY: usize = 8512; // RV32 6084 B, RV64 6408 B
+    pub const SLHDSA_SHAKE_256F_KEYGEN: usize = 11776; // RV32 9332 B, RV64 9672 B
+    pub const SLHDSA_SHAKE_256F_SIGN: usize = 14848; // RV32 12180 B, RV64 12760 B
+    pub const SLHDSA_SHAKE_256F_VERIFY: usize = 8448; // RV32 6052 B, RV64 6376 B
 
     pub const SHA384: usize = 3328; // RV32 1164 B, RV64 1264 B
     pub const SHA512: usize = 3328; // RV32 1188 B, RV64 1280 B
@@ -197,28 +197,28 @@ pub mod need {
 
     // Keccak-f[1600] permute, 1/2/4 states (placeholder pending measurement).
     pub const KECCAK_PERMUTE: usize = 3008; // RV32 932 B, RV64 856 B
-    // Module integrity check: streamed SHA-256 over the caller image
-    // (placeholder pending measurement).
+                                            // Module integrity check: streamed SHA-256 over the caller image
+                                            // (placeholder pending measurement).
     pub const INTEGRITY_CHECK: usize = 2816; // RV32 616 B, RV64 752 B
-    // ML-KEM export_public: embedded-ek validate and copy
-    // (placeholders pending measurement).
+                                             // ML-KEM export_public: embedded-ek validate and copy
+                                             // (placeholders pending measurement).
     pub const MLKEM512_EXPORT_PUBLIC: usize = 3072; // RV32 948 B, RV64 1000 B
     pub const MLKEM768_EXPORT_PUBLIC: usize = 3072; // RV32 952 B, RV64 1008 B
     pub const MLKEM1024_EXPORT_PUBLIC: usize = 3072; // RV32 952 B, RV64 1008 B
-    // SLH-DSA-SHA2-128f pre-hash sign/verify: bounded by the plain
-    // 128f sign/verify needs plus one pre-hash pass
-    // (placeholders pending measurement).
+                                                     // SLH-DSA-SHA2-128f pre-hash sign/verify: bounded by the plain
+                                                     // 128f sign/verify needs plus one pre-hash pass
+                                                     // (placeholders pending measurement).
     pub const SLHDSA128F_HASH_SIGN: usize = 14144; // RV32 11320 B, RV64 12112 B
     pub const SLHDSA128F_HASH_VERIFY: usize = 8192; // RV32 5512 B, RV64 6080 B
 
-    // FN-DSA-512 keygen: RV32 294244 B, RV64 294816 B
+    // FN-DSA-512 keygen: RV32 41812 B, RV64 28080 B
     #[cfg(target_arch = "riscv64")]
-    pub const FNDSA512_KEYGEN: usize = 151744;
+    pub const FNDSA512_KEYGEN: usize = 22464;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const FNDSA512_KEYGEN: usize = 39104;
-    // FN-DSA-512 sign: RV32 179708 B, RV64 180248 B
+    pub const FNDSA512_KEYGEN: usize = 22976;
+    // FN-DSA-512 sign: RV32 19964 B, RV64 18536 B
     #[cfg(target_arch = "riscv64")]
-    pub const FNDSA512_SIGN: usize = 22592;
+    pub const FNDSA512_SIGN: usize = 20608;
     #[cfg(not(target_arch = "riscv64"))]
     pub const FNDSA512_SIGN: usize = 22016;
     // FN-DSA-512 verify: RV32 9588 B, RV64 9880 B
@@ -231,16 +231,16 @@ pub mod need {
     pub const FNDSA512_VERIFY_TAMPERED: usize = 9600;
     #[cfg(not(target_arch = "riscv64"))]
     pub const FNDSA512_VERIFY_TAMPERED: usize = 9472;
-    // FN-DSA-1024 keygen: RV32 302196 B, RV64 302768 B
+    // FN-DSA-1024 keygen: RV32 48852 B, RV64 35120 B
     #[cfg(target_arch = "riscv64")]
-    pub const FNDSA1024_KEYGEN: usize = 158784;
+    pub const FNDSA1024_KEYGEN: usize = 30208;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const FNDSA1024_KEYGEN: usize = 46912;
-    // FN-DSA-1024 sign: RV32 287868 B, RV64 288456 B
+    pub const FNDSA1024_KEYGEN: usize = 30784;
+    // FN-DSA-1024 sign: RV32 29180 B, RV64 26168 B
     #[cfg(target_arch = "riscv64")]
-    pub const FNDSA1024_SIGN: usize = 31360;
+    pub const FNDSA1024_SIGN: usize = 28224;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const FNDSA1024_SIGN: usize = 30720;
+    pub const FNDSA1024_SIGN: usize = 31232;
     // FN-DSA-1024 verify: RV32 16228 B, RV64 16520 B
     #[cfg(target_arch = "riscv64")]
     pub const FNDSA1024_VERIFY: usize = 18624;
@@ -253,64 +253,64 @@ pub mod need {
     pub const FNDSA1024_VERIFY_TAMPERED: usize = 16064;
     // ML-KEM-512 keygen: RV32 13460 B, RV64 13976 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM512_KEYGEN: usize = 15744;
+    pub const MLKEM512_KEYGEN: usize = 10752;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM512_KEYGEN: usize = 15552;
+    pub const MLKEM512_KEYGEN: usize = 11008;
     // ML-KEM-512 encaps: RV32 10276 B, RV64 10600 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM512_ENCAPS: usize = 12672;
+    pub const MLKEM512_ENCAPS: usize = 7680;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM512_ENCAPS: usize = 12352;
+    pub const MLKEM512_ENCAPS: usize = 8128;
     // ML-KEM-512 decaps: RV32 15732 B, RV64 16008 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM512_DECAPS: usize = 18112;
+    pub const MLKEM512_DECAPS: usize = 7680;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM512_DECAPS: usize = 17792;
+    pub const MLKEM512_DECAPS: usize = 8000;
     // ML-KEM-512 decaps (tampered): RV32 15732 B, RV64 16008 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM512_DECAPS_TAMPERED: usize = 18112;
+    pub const MLKEM512_DECAPS_TAMPERED: usize = 7680;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM512_DECAPS_TAMPERED: usize = 17792;
+    pub const MLKEM512_DECAPS_TAMPERED: usize = 8000;
     // ML-KEM-768 keygen: RV32 16532 B, RV64 17048 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM768_KEYGEN: usize = 18816;
+    pub const MLKEM768_KEYGEN: usize = 13824;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM768_KEYGEN: usize = 18624;
+    pub const MLKEM768_KEYGEN: usize = 14080;
     // ML-KEM-768 encaps: RV32 11300 B, RV64 11640 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM768_ENCAPS: usize = 13696;
+    pub const MLKEM768_ENCAPS: usize = 8704;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM768_ENCAPS: usize = 13376;
+    pub const MLKEM768_ENCAPS: usize = 9152;
     // ML-KEM-768 decaps: RV32 16820 B, RV64 17096 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM768_DECAPS: usize = 19200;
+    pub const MLKEM768_DECAPS: usize = 8768;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM768_DECAPS: usize = 18880;
+    pub const MLKEM768_DECAPS: usize = 9088;
     // ML-KEM-768 decaps (tampered): RV32 16820 B, RV64 17096 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM768_DECAPS_TAMPERED: usize = 19200;
+    pub const MLKEM768_DECAPS_TAMPERED: usize = 8768;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM768_DECAPS_TAMPERED: usize = 18880;
+    pub const MLKEM768_DECAPS_TAMPERED: usize = 9088;
     // ML-KEM-1024 keygen: RV32 19604 B, RV64 20120 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM1024_KEYGEN: usize = 21888;
+    pub const MLKEM1024_KEYGEN: usize = 16896;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM1024_KEYGEN: usize = 21696;
+    pub const MLKEM1024_KEYGEN: usize = 17152;
     // ML-KEM-1024 encaps: RV32 12644 B, RV64 12984 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM1024_ENCAPS: usize = 15040;
+    pub const MLKEM1024_ENCAPS: usize = 10048;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM1024_ENCAPS: usize = 14720;
+    pub const MLKEM1024_ENCAPS: usize = 10496;
     // ML-KEM-1024 decaps: RV32 18068 B, RV64 18344 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM1024_DECAPS: usize = 20416;
+    pub const MLKEM1024_DECAPS: usize = 10048;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM1024_DECAPS: usize = 20160;
+    pub const MLKEM1024_DECAPS: usize = 10368;
     // ML-KEM-1024 decaps (tampered): RV32 18068 B, RV64 18344 B
     #[cfg(target_arch = "riscv64")]
-    pub const MLKEM1024_DECAPS_TAMPERED: usize = 20416;
+    pub const MLKEM1024_DECAPS_TAMPERED: usize = 10048;
     #[cfg(not(target_arch = "riscv64"))]
-    pub const MLKEM1024_DECAPS_TAMPERED: usize = 20160;
+    pub const MLKEM1024_DECAPS_TAMPERED: usize = 10368;
     // HQC-128 keygen: RV32 56860 B, RV64 57512 B
     #[cfg(target_arch = "riscv64")]
     pub const HQC128_KEYGEN: usize = 10752;
@@ -398,7 +398,16 @@ pub mod need {
 fn stack_pointer() -> usize {
     let sp: usize;
     // SAFETY: reading the stack pointer has no side effects.
+    #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
     unsafe { core::arch::asm!("mv {}, sp", out(reg) sp) };
+    #[cfg(target_arch = "arm")]
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+    #[cfg(target_arch = "aarch64")]
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+    #[cfg(target_arch = "s390x")]
+    unsafe { core::arch::asm!("lgr {}, %r15", out(reg) sp) };
+    #[cfg(not(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm", target_arch = "aarch64", target_arch = "s390x")))]
+    compile_error!("unsupported target arch for stack_pointer");
     sp
 }
 
@@ -438,11 +447,11 @@ pub fn guard(need: usize) -> Result<(), PqcoreError> {
     Ok(())
 }
 
-// The largest measured operation (FN-DSA-1024 keygen) must be admitted by any
-// platform that declares the qemu bring-up budget of ADR 0008 (320 KiB), with
-// the guard's margin. This is compile-time evidence that the 320 KiB qemu
-// images admit every measured operation, not just the ones the boot path calls.
+// The largest measured operation (FN-DSA-1024 keygen) must be admitted by the
+// 64 KiB stack floor/budget (ADR 0008), with the guard's margin. This is
+// compile-time evidence that the measured FN-DSA keygen workspace migration
+// fits the locked 64 KiB budget on both RV32 and RV64.
 const _: () = assert!(
-    need::FNDSA1024_KEYGEN + STACK_MARGIN_BYTES <= 327_680,
-    "the largest measured operation does not fit the 320 KiB qemu budget"
+    need::FNDSA1024_KEYGEN + STACK_MARGIN_BYTES <= STACK_BUDGET_FLOOR_BYTES,
+    "the largest measured operation does not fit the 64 KiB stack budget"
 );

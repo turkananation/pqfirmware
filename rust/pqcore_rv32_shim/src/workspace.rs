@@ -33,8 +33,15 @@ use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use pqcore_fndsa::{KeygenWorkspace as FnDsaKeygenWorkspace, SignWorkspace as FnDsaSignWorkspace};
-use pqcore_hqc::{KemDecapsWorkspace as HqcDecapsWorkspace, KemEncapsWorkspace as HqcEncapsWorkspace, KemKeygenWorkspace as HqcKeygenWorkspace};
-use pqcore_mldsa::engine::{KeygenWorkspace as MlDsaKeygenWorkspace, SignWorkspace as MlDsaSignWorkspace, VerifyWorkspace as MlDsaVerifyWorkspace};
+use pqcore_hqc::{
+    KemDecapsWorkspace as HqcDecapsWorkspace, KemEncapsWorkspace as HqcEncapsWorkspace,
+    KemKeygenWorkspace as HqcKeygenWorkspace,
+};
+use pqcore_mldsa::engine::{
+    KeygenWorkspace as MlDsaKeygenWorkspace, SignWorkspace as MlDsaSignWorkspace,
+    VerifyWorkspace as MlDsaVerifyWorkspace,
+};
+use pqcore_mlkem::{MlKemDecapsWorkspace, MlKemEncapsWorkspace, MlKemKeygenWorkspace};
 use pqcore_slhdsa::SignWorkspace;
 
 use crate::abi::{PqcoreError, PQCORE_INTERNAL};
@@ -82,12 +89,16 @@ union Scratch {
     mldsa87_verify: ManuallyDrop<MlDsaVerifyWorkspace<8, 7>>,
     /// FN-DSA sign workspace (covers 512/1024 MAXN layout).
     fndsa_sign: ManuallyDrop<FnDsaSignWorkspace>,
-    /// FN-DSA keygen workspace (partial migration in pqcore-fndsa).
+    /// FN-DSA keygen workspace (caller-owned solver scratch; leased on RV targets).
     fndsa_keygen: ManuallyDrop<FnDsaKeygenWorkspace>,
     /// HQC workspaces (shared across parameter sets; max-sized buffers).
     hqc_keygen: ManuallyDrop<HqcKeygenWorkspace>,
     hqc_encaps: ManuallyDrop<HqcEncapsWorkspace>,
     hqc_decaps: ManuallyDrop<HqcDecapsWorkspace>,
+    /// ML-KEM workspaces.
+    mlkem_keygen: ManuallyDrop<MlKemKeygenWorkspace>,
+    mlkem_encaps: ManuallyDrop<MlKemEncapsWorkspace>,
+    mlkem_decaps: ManuallyDrop<MlKemDecapsWorkspace>,
 }
 
 // SAFETY: the firmware images are single-core, single-threaded, and every
@@ -216,9 +227,27 @@ macro_rules! mldsa_keygen_lease {
     };
 }
 
-mldsa_keygen_lease!(lease_mldsa44_keygen, MlDsa44KeygenLease, mldsa44_keygen, 4, 4);
-mldsa_keygen_lease!(lease_mldsa65_keygen, MlDsa65KeygenLease, mldsa65_keygen, 6, 5);
-mldsa_keygen_lease!(lease_mldsa87_keygen, MlDsa87KeygenLease, mldsa87_keygen, 8, 7);
+mldsa_keygen_lease!(
+    lease_mldsa44_keygen,
+    MlDsa44KeygenLease,
+    mldsa44_keygen,
+    4,
+    4
+);
+mldsa_keygen_lease!(
+    lease_mldsa65_keygen,
+    MlDsa65KeygenLease,
+    mldsa65_keygen,
+    6,
+    5
+);
+mldsa_keygen_lease!(
+    lease_mldsa87_keygen,
+    MlDsa87KeygenLease,
+    mldsa87_keygen,
+    8,
+    7
+);
 
 macro_rules! mldsa_verify_lease {
     ($name:ident, $lease:ident, $field:ident, $kk:expr, $ll:expr) => {
@@ -255,9 +284,27 @@ macro_rules! mldsa_verify_lease {
     };
 }
 
-mldsa_verify_lease!(lease_mldsa44_verify, MlDsa44VerifyLease, mldsa44_verify, 4, 4);
-mldsa_verify_lease!(lease_mldsa65_verify, MlDsa65VerifyLease, mldsa65_verify, 6, 5);
-mldsa_verify_lease!(lease_mldsa87_verify, MlDsa87VerifyLease, mldsa87_verify, 8, 7);
+mldsa_verify_lease!(
+    lease_mldsa44_verify,
+    MlDsa44VerifyLease,
+    mldsa44_verify,
+    4,
+    4
+);
+mldsa_verify_lease!(
+    lease_mldsa65_verify,
+    MlDsa65VerifyLease,
+    mldsa65_verify,
+    6,
+    5
+);
+mldsa_verify_lease!(
+    lease_mldsa87_verify,
+    MlDsa87VerifyLease,
+    mldsa87_verify,
+    8,
+    7
+);
 
 macro_rules! simple_lease {
     ($fn_name:ident, $lease_name:ident, $field:ident, $ty:ty) => {
@@ -265,7 +312,9 @@ macro_rules! simple_lease {
             workspace: &'static mut $ty,
         }
         impl $lease_name {
-            pub fn workspace(&mut self) -> &mut $ty { self.workspace }
+            pub fn workspace(&mut self) -> &mut $ty {
+                self.workspace
+            }
         }
         impl Drop for $lease_name {
             fn drop(&mut self) {
@@ -274,7 +323,10 @@ macro_rules! simple_lease {
             }
         }
         pub fn $fn_name() -> Option<$lease_name> {
-            if IN_USE.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            if IN_USE
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
                 return None;
             }
             // SAFETY: exclusive global lease; active union field is plain byte/integer arrays.
@@ -285,12 +337,36 @@ macro_rules! simple_lease {
     };
 }
 
-simple_lease!(lease_fndsa_sign, FnDsaSignLease, fndsa_sign, FnDsaSignWorkspace);
-simple_lease!(lease_fndsa_keygen, FnDsaKeygenLease, fndsa_keygen, FnDsaKeygenWorkspace);
-simple_lease!(lease_hqc_keygen, HqcKeygenLease, hqc_keygen, HqcKeygenWorkspace);
-simple_lease!(lease_hqc_encaps, HqcEncapsLease, hqc_encaps, HqcEncapsWorkspace);
-simple_lease!(lease_hqc_decaps, HqcDecapsLease, hqc_decaps, HqcDecapsWorkspace);
-
+simple_lease!(
+    lease_fndsa_sign,
+    FnDsaSignLease,
+    fndsa_sign,
+    FnDsaSignWorkspace
+);
+simple_lease!(
+    lease_fndsa_keygen,
+    FnDsaKeygenLease,
+    fndsa_keygen,
+    FnDsaKeygenWorkspace
+);
+simple_lease!(
+    lease_hqc_keygen,
+    HqcKeygenLease,
+    hqc_keygen,
+    HqcKeygenWorkspace
+);
+simple_lease!(
+    lease_hqc_encaps,
+    HqcEncapsLease,
+    hqc_encaps,
+    HqcEncapsWorkspace
+);
+simple_lease!(
+    lease_hqc_decaps,
+    HqcDecapsLease,
+    hqc_decaps,
+    HqcDecapsWorkspace
+);
 
 /// Resets the lease state (test hook for the fail-closed semantics).
 #[cfg(test)]
@@ -303,3 +379,53 @@ pub fn test_unlock() {
 pub fn test_in_use() -> bool {
     IN_USE.load(Ordering::Acquire)
 }
+
+macro_rules! simple_lease {
+    ($lease:ident, $field:ident, $ty:ty, $acquire:ident) => {
+        pub struct $lease {
+            workspace: &'static mut $ty,
+        }
+        impl $lease {
+            pub fn workspace(&mut self) -> &mut $ty {
+                self.workspace
+            }
+        }
+        impl Drop for $lease {
+            fn drop(&mut self) {
+                self.workspace.zeroize();
+                IN_USE.store(false, Ordering::Release);
+            }
+        }
+        pub fn $acquire() -> Result<$lease, PqcoreError> {
+            if IN_USE
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return Err(workspace_busy());
+            }
+            // SAFETY: the lease owns SCRATCH for the lifetime of the guard.
+            let workspace = unsafe { &mut *addr_of_mut!((*addr_of_mut!(SCRATCH)).$field) };
+            workspace.zeroize();
+            Ok($lease { workspace })
+        }
+    };
+}
+
+simple_lease!(
+    MlKemKeygenLease,
+    mlkem_keygen,
+    MlKemKeygenWorkspace,
+    lease_mlkem_keygen
+);
+simple_lease!(
+    MlKemEncapsLease,
+    mlkem_encaps,
+    MlKemEncapsWorkspace,
+    lease_mlkem_encaps
+);
+simple_lease!(
+    MlKemDecapsLease,
+    mlkem_decaps,
+    MlKemDecapsWorkspace,
+    lease_mlkem_decaps
+);

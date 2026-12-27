@@ -6,8 +6,8 @@
  *   test finisher 0x0010_0000  (written by _start, exits qemu)
  *
  * One RAM region holds code, rodata, data, bss, the CSP reservation, a
- * 4 KiB stack underflow guard, the platform stack (320 KiB declared for
- * qemu_riscv64, ADR 0008) and the canary reservation. qemu loads ELF segments
+ * 4 KiB stack underflow guard, the platform stack (64 KiB, ADR 0008
+ * floor) and the canary reservation. qemu loads ELF segments
  * at their virtual addresses, so .data is loaded in place (LMA == VMA); _start
  * still performs the standard .data copy so a different LMA would keep
  * working.
@@ -23,11 +23,11 @@
 ENTRY(_start)
 
 /* Declared stack budget for this platform (ADR 0008). The value comes from
- * the single table in config/stack_budgets.txt (320 KiB for qemu_riscv64) and
+ * the single table in config/stack_budgets.txt (64 KiB for qemu_riscv64, ADR 0008 floor) and
  * the 64 KiB floor stays asserted. A stack measurement image may enlarge the
  * reservation through _stack_measure_size for instrumentation only; it is
  * not the budget. */
-_stack_budget = 0x50000; /* 320 KiB, qemu_riscv64 declaration (ADR 0008) */
+_stack_budget = 0x10000; /* 64 KiB, qemu_riscv64 declaration (ADR 0008) */
 _stack_size = DEFINED(_stack_measure_size) ? _stack_measure_size : _stack_budget;
 
 MEMORY
@@ -88,7 +88,7 @@ SECTIONS
         _estack_guard = .;
     } > RAM
 
-    /* Platform stack (320 KiB for qemu_riscv64), growing down from _estack.
+    /* Platform stack (64 KiB, ADR 0008), growing down from _estack.
      * The RV64 ABI requires 16-byte stack alignment. */
     .stack (NOLOAD) : ALIGN(16)
     {
@@ -125,8 +125,8 @@ SECTIONS
            "ERROR: stack allocation infringes the canary region")
     ASSERT(_stack_budget >= 0x10000,
            "ERROR: stack budget is below the locked 64 KiB floor")
-    ASSERT(_stack_budget == 0x50000,
-           "ERROR: qemu_riscv64 declares a 320 KiB stack budget (ADR 0008)")
+    ASSERT(_stack_budget == 0x10000,
+           "ERROR: qemu_riscv64 declares a 64 KiB stack budget (ADR 0008)")
     ASSERT(DEFINED(_stack_measure_size)
                ? _stack_size == _stack_measure_size
                : _stack_size == _stack_budget,

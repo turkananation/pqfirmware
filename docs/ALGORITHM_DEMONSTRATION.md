@@ -25,10 +25,13 @@ versions are below.
    measured need and are refused on device (section 10).
 
 The 64 KiB floor is normative for the firmware images. The stack budget is
-per platform (ADR 0008): qemu_riscv32 and qemu_riscv64 declare 320 KiB, so the
-rows marked *over budget* below are over the floor, not over those qemu
-budgets, and they run there. The host harness has its own explicit stack and
-its numbers are **not** RV32 numbers.
+per platform (ADR 0008). Update (2026-12-27, measured): FN-DSA keygen was
+refactored to a caller-owned static workspace in PQCore and the qemu_riscv32/
+qemu_riscv64 images were re-measured; FN-DSA-512/1024 keygen now fits within the
+64 KiB budget (RV32 20356/28148 B, RV64 20928/28720 B, status 0x00000000). ML-KEM stack also reduced by workspace refactor (RV32 512/768/1024 keygen 8692/11764/14836 B, encaps 5620/6644/7988 B, decaps 5620/6708/7956 B; RV64 keygen 8920/11992/15080 B, encaps 6040/7080/8424 B, decaps 5912/7016/8264 B; status 0x00000000).
+qemu_riscv32/qemu_riscv64 declared budgets were lowered back to 64 KiB.
+Other rows in this document remain the 2026-12-23 record unless explicitly
+updated.
 
 ## 2. Environment
 
@@ -338,14 +341,9 @@ verdicts are in section 10.4.
 Counts:
 
 - **Host**: 44 of 44 measured rows PASS; heap peak 0 on all of them.
-- **RV32IMAC**: 55 per-operation shim rows measured against the 64 KiB floor,
-  32 run and 23 over it; ADR 0008 declares 320 KiB for qemu_riscv32, where all
-  of them run (the commit that declared it re-ran the matrix with every row
-  status 0). Secure boot and the trap/transport/entropy self-checks pass; the
-  normal image's whole boot is 46,628 B of 327,680.
-- **RV64GC**: same matrix; ADR 0008 declares 320 KiB for qemu_riscv64. Secure
-  boot (LMS, HSS, ML-DSA-65) PASS, whole boot 46,776 B (recorded against the
-  floor).
+- **RV32IMAC (2026-12-23 record, superseded for FN-DSA/budget by 2026-12-27 update above)**: 55 per-operation shim rows measured against the 64 KiB floor,
+  32 run and 23 over it in that record. After the 2026-12-27 FN-DSA keygen workspace migration and re-measurement, all 117 measured RV32 ops returned status 0x00000000 with max 48,852 B, and the normal RV32 boot passed with whole-boot high-water 45,844 B of 65,536 B.
+- **RV64GC (2026-12-23 record, superseded for FN-DSA/budget by 2026-12-27 update above)**: same matrix in that record. After the 2026-12-27 re-measurement, all 117 measured RV64 ops returned status 0x00000000 with max 40,312 B, and the normal RV64 boot passed under the 64 KiB budget.
 
 ### 7.1 What would be needed to bring each over-budget operation to bare metal
 

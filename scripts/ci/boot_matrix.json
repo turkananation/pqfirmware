@@ -43,7 +43,7 @@
     "qemu_riscv32": {
       "target": "run-firmware-riscv32",
       "machine": "qemu-system-riscv32 -machine virt (bare metal)",
-      "budget_bytes": 327680,
+      "budget_bytes": 65536,
       "console": true,
       "required_lines": [
         "PQFirmware M1: RV32IMAC on qemu-system-riscv32 virt",
@@ -96,7 +96,7 @@
     "qemu_riscv64": {
       "target": "run-firmware-riscv64",
       "machine": "qemu-system-riscv64 -machine virt (bare metal)",
-      "budget_bytes": 327680,
+      "budget_bytes": 65536,
       "console": true,
       "required_lines": [
         "PQFirmware M1: RV64GC on qemu-system-riscv64 virt",
@@ -146,6 +146,167 @@
       "required_lines": [
         "PQFirmware M1: Cortex-M3 on qemu-system-arm mps2-an385",
         "console: ARM semihosting, no UART",
+        "entropy: test source OK, DRBG operational: PASS",
+        "selftest: PASS",
+        "boot: PASS"
+      ],
+      "forbidden_patterns": [
+        "FAIL",
+        "ERROR"
+      ],
+      "stack_high_water": true,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {
+            "not_applicable": "Cortex-M3 boot runs PQ selftest/session; no signed-image verification path wired (no UART transport/secure-boot image flow yet)"
+          },
+          "tampered_image": {
+            "not_applicable": "same as valid_boot"
+          }
+        },
+        "HSS": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        },
+        "ML-DSA-65": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        }
+      }
+    },
+    "host_sim_aarch64": {
+      "target": "run-firmware-aarch64",
+      "machine": "aarch64-linux-gnu user-mode (qemu-aarch64 -L /usr/aarch64-linux-gnu, freestanding host-sim image)",
+      "budget_bytes": 131072,
+      "console": false,
+      "required_lines": [],
+      "forbidden_patterns": [
+        "FAIL",
+        "ERROR"
+      ],
+      "stack_high_water": false,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {
+            "not_applicable": "host-sim user-mode image runs the shared application session; it links no signed-image verification and no PQCore engine"
+          },
+          "tampered_image": {
+            "not_applicable": "same as valid_boot; covered by host measure-pqcore tamper rows and RV32 boot"
+          }
+        },
+        "HSS": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        },
+        "ML-DSA-65": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        }
+      }
+    },
+    "host_sim_s390x": {
+      "target": "run-firmware-s390x",
+      "machine": "s390x-linux-gnu user-mode big-endian (qemu-s390x -L /usr/s390x-linux-gnu, freestanding host-sim image)",
+      "budget_bytes": 131072,
+      "console": false,
+      "required_lines": [],
+      "forbidden_patterns": [
+        "FAIL",
+        "ERROR"
+      ],
+      "stack_high_water": false,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {
+            "not_applicable": "host-sim user-mode image runs the shared application session; it links no signed-image verification and no PQCore engine"
+          },
+          "tampered_image": {
+            "not_applicable": "same as valid_boot; covered by host measure-pqcore tamper rows and RV32 boot"
+          }
+        },
+        "HSS": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        },
+        "ML-DSA-65": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        }
+      }
+    },
+    "qemu_aarch64_virt": {
+      "target": "run-firmware-aarch64-virt",
+      "machine": "qemu-system-aarch64 -machine virt -cpu max (bare metal)",
+      "budget_bytes": 65536,
+      "console": true,
+      "required_lines": [
+        "PQFirmware M1: AArch64 on qemu-system-aarch64 virt",
+        "entropy: test source OK, DRBG operational: PASS",
+        "selftest: PASS",
+        "boot: PASS"
+      ],
+      "forbidden_patterns": [
+        "FAIL",
+        "ERROR"
+      ],
+      "stack_high_water": true,
+      "signature_matrix": {
+        "LMS": {
+          "valid_boot": {
+            "not_applicable": "AArch64 virt boot runs PQ selftest/session; no signed-image verification path wired"
+          },
+          "tampered_image": {
+            "not_applicable": "same as valid_boot"
+          }
+        },
+        "HSS": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        },
+        "ML-DSA-65": {
+          "valid_boot": {
+            "not_applicable": "same as LMS valid_boot"
+          },
+          "tampered_image": {
+            "not_applicable": "same as LMS valid_boot"
+          }
+        }
+      }
+    },
+    "qemu_s390x_virt": {
+      "target": "run-firmware-s390x-virt",
+      "machine": "qemu-system-s390x -machine s390-ccw-virtio (bare metal scaffold; Renode job also provided)",
+      "budget_bytes": 65536,
+      "console": true,
+      "required_lines": [
         "boot: PASS"
       ],
       "forbidden_patterns": [
@@ -156,7 +317,7 @@
       "signature_matrix": {
         "LMS": {
           "valid_boot": {
-            "not_applicable": "the Cortex-M3 bring-up image runs the shared application session only; no signed-image verification is linked"
+            "not_applicable": "s390x-virt is a scaffold bring-up target; PQ selftest wiring pending"
           },
           "tampered_image": {
             "not_applicable": "same as valid_boot"

@@ -32,8 +32,8 @@ there.
 | Platform | Declared budget | Linker reservation |
 | --- | ---: | --- |
 | `host_sim` | 131,072 B (128 KiB) | `linker/host_sim.ld`: `_stack_size = 0x20000` |
-| `qemu_riscv32` | 327,680 B (320 KiB) | `linker/qemu_riscv32.ld`: `_stack_budget = 0x50000` |
-| `qemu_riscv64` | 327,680 B (320 KiB) | `linker/qemu_riscv64.ld`: `_stack_budget = 0x50000` |
+| `qemu_riscv32` | 65,536 B (64 KiB floor) | `linker/qemu_riscv32.ld`: `_stack_budget = 0x10000` |
+| `qemu_riscv64` | 65,536 B (64 KiB floor) | `linker/qemu_riscv64.ld`: `_stack_budget = 0x10000` |
 | `qemu_arm_mps2` | 65,536 B (64 KiB floor) | `linker/qemu_arm_mps2.ld`: `_stack_size = 0x10000` |
 | Product RV32/RV64 (part TBD) | 65,536 B floor | default (`PQFW_STACK_PLATFORM` unset) |
 

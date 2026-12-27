@@ -7,7 +7,7 @@
 // pqfw Error value that failed.
 //
 // The RV32 secure boot supports LMS, HSS and ML-DSA-65: all fit the
-// declared 320 KiB stack (ADR 0008). ML-DSA-65 verify was re-bound after PQCore reduced
+// declared 64 KiB stack (ADR 0008). ML-DSA-65 verify was re-bound after PQCore reduced
 // its RV32 stack high-water from 116,484 to 46,228 bytes; LMS/HSS stay as the
 // hash-based alternatives and the image header selects the algorithm.
 //
@@ -458,7 +458,9 @@ extern "C" int pqfw_boot_main() {
     }
     uart.write("entropy: test source OK, DRBG operational: PASS\n");
     uart.write("measure: shim operation matrix\n");
-    pqfw::bsp::run_shim_measurement(uart);
+    pqfw::bsp::run_shim_measurement(+[](void* ctx, const char* line) noexcept {
+      static_cast<pqfw::bsp::Uart16550*>(ctx)->write(line);
+    }, &uart);
     uart.write("measure: DONE\n");
     uart.drain();
     return 0;
@@ -559,7 +561,9 @@ extern "C" int pqfw_boot_main() {
   // its instrumentation paints the stack for each operation and is not part
   // of the boot's own high-water mark.
   uart.write("measure: shim operation matrix\n");
-  pqfw::bsp::run_shim_measurement(uart);
+  pqfw::bsp::run_shim_measurement(+[](void* ctx, const char* line) noexcept {
+    static_cast<pqfw::bsp::Uart16550*>(ctx)->write(line);
+  }, &uart);
 #endif
   // The finisher write in _start powers qemu off immediately: make sure the
   // UART has actually shifted out everything before returning.

@@ -11,7 +11,7 @@
 //   2 [rodata_end, csp)       RW  - data, bss
 //   3 [csp, csp_end)          RW  - critical security parameters, never execute
 //   4 [csp_end, stack)        none - stack underflow guard page
-//   5 [stack, stack_end)      RW  - the platform stack (320 KiB on qemu_riscv32)
+//   5 [stack, stack_end)      RW  - the platform stack (64 KiB on qemu_riscv32, ADR 0008)
 //   6 [stack_end, canary_end) none - stack overflow guard page
 //
 // The stack grows down from _estack, so entry 4 is the page an overflow would

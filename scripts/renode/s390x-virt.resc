@@ -1,0 +1,6 @@
+using sysbus
+mach create "pqfw-s390x"
+machine LoadPlatformDescription @platforms/cpus/s390x.repl
+sysbus LoadELF @build-pqfw/s390x-virt/pqfw_firmware_s390x_virt.elf
+showAnalyzer sysbus.console
+start

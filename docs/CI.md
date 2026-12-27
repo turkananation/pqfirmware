@@ -167,7 +167,7 @@ access (the workflows request only `contents: read`).
   (`docs/adr/0008-per-platform-stack-budget.md`): 65,536 B floor on every
   platform. `host_sim` is not budget-enforced because its measurement harness
   runs on an explicit 2 MiB stack (ADR 0008: host numbers are not target
-  numbers); growth is still enforced there. `qemu_arm_mps2` has no per-op
+  numbers); growth is still enforced there. `qemu_arm_mps2`, `host_sim_aarch64`, `host_sim_s390x`, `qemu_aarch64_virt` (s390x-virt scaffold via Renode job) has no per-op
   measurement target, so its row records the declared floor only.
 - **Artifacts**: `artifacts/measure-budget/<platform>.log`,
   `measure-budget.json`.

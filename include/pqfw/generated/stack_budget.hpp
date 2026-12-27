@@ -19,6 +19,10 @@ enum class StackPlatform : std::uint8_t {
   kQemuRiscv64 = 2,
   kQemuArmMps2 = 3,
   kProduct = 4,
+  kQemuAarch64Virt = 5,
+  kQemuS390xVirt = 6,
+  kHostSimAarch64 = 7,
+  kHostSimS390x = 8,
 };
 
 // Declared budget in bytes. Unknown ids fall back to the floor.
@@ -26,10 +30,14 @@ inline constexpr std::size_t stack_budget_bytes(
     StackPlatform platform) noexcept {
   switch (platform) {
     case StackPlatform::kHostSim: return 131072U;
-    case StackPlatform::kQemuRiscv32: return 327680U;
-    case StackPlatform::kQemuRiscv64: return 327680U;
+    case StackPlatform::kQemuRiscv32: return 65536U;
+    case StackPlatform::kQemuRiscv64: return 65536U;
     case StackPlatform::kQemuArmMps2: return 65536U;
     case StackPlatform::kProduct: return 65536U;
+    case StackPlatform::kQemuAarch64Virt: return 65536U;
+    case StackPlatform::kQemuS390xVirt: return 65536U;
+    case StackPlatform::kHostSimAarch64: return 131072U;
+    case StackPlatform::kHostSimS390x: return 131072U;
   }
   return 65536U;  // the floor
 }

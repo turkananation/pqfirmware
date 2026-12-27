@@ -26,6 +26,8 @@ STACK_PLATFORM_HOST := -DPQFW_STACK_PLATFORM=0
 STACK_PLATFORM_RV32 := -DPQFW_STACK_PLATFORM=1
 STACK_PLATFORM_RV64 := -DPQFW_STACK_PLATFORM=2
 STACK_PLATFORM_ARM := -DPQFW_STACK_PLATFORM=3
+STACK_PLATFORM_AARCH64_VIRT := -DPQFW_STACK_PLATFORM=5
+STACK_PLATFORM_S390X_VIRT := -DPQFW_STACK_PLATFORM=6
 STACK_BUDGET_HOST := $(shell python3 scripts/gen_stack_budget.py --platform host_sim)
 STACK_BUDGET_RV32 := $(shell python3 scripts/gen_stack_budget.py --platform qemu_riscv32)
 STACK_BUDGET_RV64 := $(shell python3 scripts/gen_stack_budget.py --platform qemu_riscv64)
@@ -202,18 +204,33 @@ ARM_QEMU ?= qemu-system-arm
 ARM_ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ARM_BUILD := $(BUILD)/arm
 ARM_ELF := $(ARM_BUILD)/pqfw_firmware_cortexm3.elf
+# no_std PQCore shim for Cortex-M3 (thumbv7m-none-eabi).
+ARM_PQCORE_DIR := rust/pqcore_rv32_shim
+ARM_PQCORE_CARGO_DIR := $(abspath $(ARM_BUILD)/cargo)
+ARM_PQCORE_LIB := $(ARM_PQCORE_CARGO_DIR)/thumbv7m-none-eabi/release/libpqcore_rv32_shim.a
 ARM_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
 	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
 	src/boot/image_verifier.cpp src/boot/image_header.cpp \
 	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
 	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
 	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	src/app/attestation_service.cpp src/app/command_session.cpp \
+	src/app/key_service_commands.cpp \
+	src/app/crypto_self_exercise.cpp \
+	src/crypto/crypto_service.cpp src/crypto/key_slot_table.cpp \
+	src/crypto/pqcore_key_service.cpp \
+	src/protocol/command_router.cpp src/protocol/frame_codec.cpp \
+	src/protocol/frame_stream.cpp src/boot/measured_boot.cpp \
+	src/boot/attestation.cpp \
+	bsp/qemu_riscv32/lms_test_signer.cpp \
+	bsp/common/pqcore_shim_engine.cpp bsp/common/pqcore_shim_support.cpp \
 	bsp/qemu_arm_mps2/startup.cpp bsp/qemu_arm_mps2/boot.cpp \
 	bsp/sim_host/freestanding_support.cpp
 ARM_OBJECTS := $(patsubst %.cpp,$(ARM_BUILD)/%.o,$(ARM_SOURCES))
 ARM_FLAGS := $(COMMON_FLAGS) $(ARM_ARCH) -ffreestanding -fno-stack-protector \
 	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
-	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE -Ibsp -nostdlib \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
+	-DPQFW_HAVE_PQCORE_SHIM -Ibsp -nostdlib \
 	$(STACK_PLATFORM_ARM) -fstack-usage
 
 SU_OBJECTS := $(patsubst %.cpp,$(BUILD)/su/%.o,$(FW_SOURCES))
@@ -227,9 +244,9 @@ SU_DIR := $(BUILD)/su
 	run-firmware-riscv32-transport \
 	firmware-riscv64 run-firmware-riscv64 \
 	firmware-riscv64-measure run-firmware-riscv64-measure \
-	firmware-aarch64 run-firmware-aarch64 \
-	firmware-s390x run-firmware-s390x \
-	firmware-arm-cortexm3 run-firmware-arm-cortexm3
+	firmware-aarch64 run-firmware-aarch64 firmware-aarch64-virt run-firmware-aarch64-virt firmware-aarch64-virt-measure run-firmware-aarch64-virt-measure \
+	firmware-s390x run-firmware-s390x firmware-s390x-virt run-firmware-s390x-virt \
+	firmware-arm-cortexm3 run-firmware-arm-cortexm3 firmware-arm-cortexm3-measure run-firmware-arm-cortexm3-measure
 
 all: test
 
@@ -429,6 +446,178 @@ $(AARCH64_ELF): $(AARCH64_OBJECTS) linker/host_sim.ld
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(AARCH64_BUILD)/pqfw_firmware_aarch64.map $(AARCH64_OBJECTS) -o $@
 
+
+# AArch64 virt (qemu-system-aarch64 -machine virt) full PQ selftest image.
+AARCH64V_CXX ?= aarch64-linux-gnu-g++
+AARCH64V_QEMU ?= qemu-system-aarch64
+AARCH64V_ARCH := -march=armv8-a -mgeneral-regs-only
+AARCH64V_BUILD := $(BUILD)/aarch64-virt
+AARCH64V_ELF := $(AARCH64V_BUILD)/pqfw_firmware_aarch64_virt.elf
+AARCH64V_PQCORE_DIR := rust/pqcore_rv32_shim
+AARCH64V_PQCORE_CARGO_DIR := $(abspath $(AARCH64V_BUILD)/cargo)
+AARCH64V_PQCORE_LIB := $(AARCH64V_PQCORE_CARGO_DIR)/aarch64-unknown-none-softfloat/release/libpqcore_rv32_shim.a
+AARCH64V_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	src/app/attestation_service.cpp src/app/command_session.cpp \
+	src/app/key_service_commands.cpp \
+	src/app/crypto_self_exercise.cpp \
+	src/crypto/crypto_service.cpp src/crypto/key_slot_table.cpp \
+	src/crypto/pqcore_key_service.cpp \
+	src/protocol/command_router.cpp src/protocol/frame_codec.cpp \
+	src/protocol/frame_stream.cpp src/boot/measured_boot.cpp \
+	src/boot/attestation.cpp \
+	bsp/qemu_riscv32/lms_test_signer.cpp \
+	bsp/common/pqcore_shim_engine.cpp bsp/common/pqcore_shim_support.cpp \
+	bsp/qemu_aarch64_virt/startup.S bsp/qemu_aarch64_virt/boot.cpp \
+	bsp/sim_host/freestanding_support.cpp
+AARCH64V_OBJECTS := $(patsubst %.cpp,$(AARCH64V_BUILD)/%.o,$(filter %.cpp,$(AARCH64V_SOURCES))) $(patsubst %.S,$(AARCH64V_BUILD)/%.o,$(filter %.S,$(AARCH64V_SOURCES)))
+AARCH64V_FLAGS := $(COMMON_FLAGS) $(AARCH64V_ARCH) -ffreestanding -fno-stack-protector \
+	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
+	-DPQFW_HAVE_PQCORE_SHIM -Ibsp -nostdlib \
+	$(STACK_PLATFORM_AARCH64_VIRT) -fstack-usage
+
+AARCH64V_MEASURE_BUILD := $(BUILD)/aarch64-virt-measure
+AARCH64V_MEASURE_ELF := $(AARCH64V_MEASURE_BUILD)/pqfw_firmware_aarch64_virt_measure.elf
+AARCH64V_MEASURE_LD := linker/qemu_aarch64_virt_measure.ld
+AARCH64V_MEASURE_FLAGS := $(AARCH64V_FLAGS) -DPQFW_STACK_MEASURE
+AARCH64V_MEASURE_OBJECTS := $(patsubst %.cpp,$(AARCH64V_MEASURE_BUILD)/%.o,$(filter %.cpp,$(AARCH64V_SOURCES))) $(patsubst %.S,$(AARCH64V_MEASURE_BUILD)/%.o,$(filter %.S,$(AARCH64V_SOURCES)))
+
+
+# s390x virt (qemu-system-s390x -machine s390-ccw-virtio) PQ selftest image (best-effort).
+# Shim is built for s390x-unknown-linux-gnu (no_std crate) as a staticlib; linked into
+# a freestanding bare-metal image. This is experimental wiring pending a dedicated
+# s390x bare-metal target spec.
+S390XV_CXX ?= s390x-linux-gnu-g++
+S390XV_QEMU ?= qemu-system-s390x
+S390XV_ARCH := -m64 -march=z13
+S390XV_BUILD := $(BUILD)/s390x-virt
+S390XV_ELF := $(S390XV_BUILD)/pqfw_firmware_s390x_virt.elf
+S390XV_PQCORE_DIR := rust/pqcore_rv32_shim
+S390XV_PQCORE_CARGO_DIR := $(abspath $(S390XV_BUILD)/cargo)
+S390XV_PQCORE_LIB := $(S390XV_PQCORE_CARGO_DIR)/s390x-unknown-linux-gnu/release/libpqcore_rv32_shim.a
+S390XV_SOURCES := src/app/main_loop.cpp src/boot/boot_chain.cpp \
+	src/boot/signed_image.cpp src/boot/pqcore_providers.cpp \
+	src/boot/image_verifier.cpp src/boot/image_header.cpp \
+	src/crypto/drbg_manager.cpp src/crypto/entropy_manager.cpp src/fault/trap_router.cpp \
+	src/fips/fsm.cpp src/fips/zeroize_controller.cpp src/fips/self_test_schedule.cpp \
+	src/fault/fault_handler.cpp src/fault/mpu_policy.cpp src/fault/stack_canary.cpp \
+	src/app/attestation_service.cpp src/app/command_session.cpp \
+	src/app/key_service_commands.cpp \
+	src/app/crypto_self_exercise.cpp \
+	src/crypto/crypto_service.cpp src/crypto/key_slot_table.cpp \
+	src/crypto/pqcore_key_service.cpp \
+	src/protocol/command_router.cpp src/protocol/frame_codec.cpp \
+	src/protocol/frame_stream.cpp src/boot/measured_boot.cpp \
+	src/boot/attestation.cpp \
+	bsp/qemu_riscv32/lms_test_signer.cpp \
+	bsp/common/pqcore_shim_engine.cpp bsp/common/pqcore_shim_support.cpp \
+	bsp/qemu_s390x_virt/startup.S bsp/qemu_s390x_virt/boot.cpp \
+	bsp/sim_host/freestanding_support.cpp
+S390XV_OBJECTS := $(patsubst %.cpp,$(S390XV_BUILD)/%.o,$(filter %.cpp,$(S390XV_SOURCES))) $(patsubst %.S,$(S390XV_BUILD)/%.o,$(filter %.S,$(S390XV_SOURCES)))
+S390XV_FLAGS := $(COMMON_FLAGS) $(S390XV_ARCH) -ffreestanding -fno-stack-protector \
+	-fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-ffunction-sections -fdata-sections -DPQFW_FREESTANDING_IMAGE \
+	-DPQFW_HAVE_PQCORE_SHIM -Ibsp -nostdlib $(STACK_PLATFORM_S390X_VIRT) -fstack-usage
+
+firmware-s390x-virt: $(S390XV_ELF)
+
+run-firmware-s390x-virt: firmware-s390x-virt
+	$(S390XV_QEMU) -machine s390-ccw-virtio -nographic -kernel $(S390XV_ELF)
+
+$(S390XV_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(S390XV_CXX) $(CPPFLAGS) $(S390XV_FLAGS) -c $< -o $@
+
+$(S390XV_BUILD)/%.o: %.S
+	mkdir -p $(dir $@)
+	$(S390XV_CXX) $(S390XV_FLAGS) -c $< -o $@
+
+$(S390XV_PQCORE_LIB): $(shell find $(S390XV_PQCORE_DIR)/src -name '*.rs') $(S390XV_PQCORE_DIR)/Cargo.toml $(S390XV_PQCORE_DIR)/build.rs config/stack_budgets.txt
+	cd $(S390XV_PQCORE_DIR) && PQFW_STACK_PLATFORM=qemu_s390x_virt \
+		CARGO_TARGET_DIR=$(S390XV_PQCORE_CARGO_DIR) \
+		cargo +1.100.0 build --release --target s390x-unknown-linux-gnu --locked
+
+$(S390XV_ELF): $(S390XV_OBJECTS) $(S390XV_PQCORE_LIB) linker/qemu_s390x_virt.ld
+	$(S390XV_CXX) $(CPPFLAGS) $(S390XV_FLAGS) -T linker/qemu_s390x_virt.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(S390XV_BUILD)/pqfw_firmware_s390x_virt.map \
+		$(S390XV_OBJECTS) $(S390XV_PQCORE_LIB) -o $@
+
+firmware-aarch64-virt: $(AARCH64V_ELF)
+
+run-firmware-aarch64-virt: firmware-aarch64-virt
+	$(AARCH64V_QEMU) -machine virt -cpu max -nographic -kernel $(AARCH64V_ELF)
+
+firmware-aarch64-virt-measure: $(AARCH64V_MEASURE_ELF)
+
+run-firmware-aarch64-virt-measure: firmware-aarch64-virt-measure
+	$(AARCH64V_QEMU) -machine virt -cpu max -nographic -kernel $(AARCH64V_MEASURE_ELF)
+
+$(AARCH64V_MEASURE_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(AARCH64V_CXX) $(CPPFLAGS) $(AARCH64V_MEASURE_FLAGS) -c $< -o $@
+
+$(AARCH64V_MEASURE_BUILD)/%.o: %.S
+	mkdir -p $(dir $@)
+	$(AARCH64V_CXX) $(AARCH64V_MEASURE_FLAGS) -c $< -o $@
+
+$(AARCH64V_MEASURE_ELF): $(AARCH64V_MEASURE_OBJECTS) $(AARCH64V_PQCORE_LIB) $(AARCH64V_MEASURE_LD) linker/qemu_aarch64_virt.ld
+	mkdir -p $(dir $@)
+	$(AARCH64V_CXX) $(CPPFLAGS) $(AARCH64V_MEASURE_FLAGS) -T $(AARCH64V_MEASURE_LD) \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(AARCH64V_MEASURE_BUILD)/pqfw_firmware_aarch64_virt_measure.map \
+		$(AARCH64V_MEASURE_OBJECTS) $(AARCH64V_PQCORE_LIB) -o $@
+
+$(AARCH64V_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(AARCH64V_CXX) $(CPPFLAGS) $(AARCH64V_FLAGS) -c $< -o $@
+
+$(AARCH64V_BUILD)/%.o: %.S
+	mkdir -p $(dir $@)
+	$(AARCH64V_CXX) $(AARCH64V_FLAGS) -c $< -o $@
+
+$(AARCH64V_PQCORE_LIB): $(shell find $(AARCH64V_PQCORE_DIR)/src -name '*.rs') $(AARCH64V_PQCORE_DIR)/Cargo.toml $(AARCH64V_PQCORE_DIR)/build.rs config/stack_budgets.txt
+	cd $(AARCH64V_PQCORE_DIR) && PQFW_STACK_PLATFORM=qemu_aarch64_virt \
+		CARGO_TARGET_DIR=$(AARCH64V_PQCORE_CARGO_DIR) \
+		cargo +1.100.0 build --release --target aarch64-unknown-none-softfloat --locked
+
+$(AARCH64V_ELF): $(AARCH64V_OBJECTS) $(AARCH64V_PQCORE_LIB) linker/qemu_aarch64_virt.ld
+	$(AARCH64V_CXX) $(CPPFLAGS) $(AARCH64V_FLAGS) -T linker/qemu_aarch64_virt.ld \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(AARCH64V_BUILD)/pqfw_firmware_aarch64_virt.map \
+		$(AARCH64V_OBJECTS) $(AARCH64V_PQCORE_LIB) -o $@
+
+# s390x user-mode PQ selftest: hosted Linux binary linked with s390x PQCore shim (qemu-user).
+S390X_PQ_CXX ?= s390x-linux-gnu-g++
+S390X_PQ_QEMU ?= qemu-s390x
+S390X_PQ_BUILD := $(BUILD)/s390x-pq
+S390X_PQ_ELF := $(S390X_PQ_BUILD)/pqfw_firmware_s390x_pq.elf
+S390X_PQ_PQCORE_LIB := $(abspath $(BUILD)/s390x-virt/cargo)/s390x-unknown-linux-gnu/release/libpqcore_rv32_shim.a
+S390X_PQ_SOURCES := src/app/crypto_self_exercise.cpp \
+	bsp/common/pqcore_shim_engine.cpp bsp/common/pqcore_shim_support.cpp \
+	bsp/s390x_user_pq/boot.cpp bsp/s390x_user_pq/support.cpp
+S390X_PQ_OBJECTS := $(patsubst %.cpp,$(S390X_PQ_BUILD)/%.o,$(S390X_PQ_SOURCES))
+S390X_PQ_FLAGS := $(COMMON_FLAGS) -O2 -g -DPQFW_FREESTANDING_IMAGE -DPQFW_HAVE_PQCORE_SHIM -Ibsp -static -no-pie
+
+firmware-s390x-pq: $(S390X_PQ_ELF)
+
+run-firmware-s390x-pq: firmware-s390x-pq
+	$(S390X_PQ_QEMU) -L /usr/s390x-linux-gnu ./$(S390X_PQ_ELF)
+
+$(S390X_PQ_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(S390X_PQ_CXX) $(CPPFLAGS) $(S390X_PQ_FLAGS) -c $< -o $@
+
+$(S390X_PQ_ELF): $(S390X_PQ_OBJECTS) $(S390X_PQ_PQCORE_LIB)
+	$(S390X_PQ_CXX) $(S390X_PQ_FLAGS) -static -no-pie \
+		-Wl,--gc-sections -Wl,--build-id=none \
+		-Wl,-Map=$(S390X_PQ_BUILD)/pqfw_firmware_s390x_pq.map $(S390X_PQ_OBJECTS) $(S390X_PQ_PQCORE_LIB) -o $@
+
 # s390x user-mode: big-endian execution of the same host-sim image.
 firmware-s390x: $(S390X_ELF)
 
@@ -444,20 +633,46 @@ $(S390X_ELF): $(S390X_OBJECTS) linker/host_sim.ld
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
 		-Wl,-Map=$(S390X_BUILD)/pqfw_firmware_s390x.map $(S390X_OBJECTS) -o $@
 
+ARM_MEASURE_BUILD := $(BUILD)/arm-measure
+ARM_MEASURE_ELF := $(ARM_MEASURE_BUILD)/pqfw_firmware_cortexm3_measure.elf
+ARM_MEASURE_LD := linker/qemu_arm_mps2_measure.ld
+ARM_MEASURE_FLAGS := $(ARM_FLAGS) -DPQFW_STACK_MEASURE -fstack-usage
+ARM_MEASURE_OBJECTS := $(patsubst %.cpp,$(ARM_MEASURE_BUILD)/%.o,$(ARM_SOURCES))
+
 # Cortex-M3 image for qemu `mps2-an385`; semihosting provides console + exit.
 firmware-arm-cortexm3: $(ARM_ELF)
 
 run-firmware-arm-cortexm3: firmware-arm-cortexm3
 	$(ARM_QEMU) -machine mps2-an385 -nographic -semihosting -kernel $(ARM_ELF)
 
+firmware-arm-cortexm3-measure: $(ARM_MEASURE_ELF)
+
+run-firmware-arm-cortexm3-measure: firmware-arm-cortexm3-measure
+	$(ARM_QEMU) -machine mps2-an385 -nographic -semihosting -kernel $(ARM_MEASURE_ELF)
+
+$(ARM_MEASURE_BUILD)/%.o: %.cpp $(HEADERS)
+	mkdir -p $(dir $@)
+	$(ARM_CXX) $(CPPFLAGS) $(ARM_MEASURE_FLAGS) -c $< -o $@
+
+$(ARM_MEASURE_ELF): $(ARM_MEASURE_OBJECTS) $(ARM_PQCORE_LIB) $(ARM_MEASURE_LD) linker/qemu_arm_mps2.ld
+	$(ARM_CXX) $(CPPFLAGS) $(ARM_MEASURE_FLAGS) -T $(ARM_MEASURE_LD) \
+		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
+		-Wl,-Map=$(ARM_MEASURE_BUILD)/pqfw_firmware_cortexm3_measure.map \
+		$(ARM_MEASURE_OBJECTS) $(ARM_PQCORE_LIB) -o $@
+
 $(ARM_BUILD)/%.o: %.cpp $(HEADERS)
 	mkdir -p $(dir $@)
 	$(ARM_CXX) $(CPPFLAGS) $(ARM_FLAGS) -c $< -o $@
 
-$(ARM_ELF): $(ARM_OBJECTS) linker/qemu_arm_mps2.ld
+$(ARM_PQCORE_LIB): $(shell find $(ARM_PQCORE_DIR)/src -name '*.rs') $(ARM_PQCORE_DIR)/Cargo.toml $(ARM_PQCORE_DIR)/build.rs config/stack_budgets.txt
+	cd $(ARM_PQCORE_DIR) && PQFW_STACK_PLATFORM=qemu_arm_mps2 \
+		CARGO_TARGET_DIR=$(ARM_PQCORE_CARGO_DIR) \
+		cargo +1.100.0 build --release --target thumbv7m-none-eabi --locked
+
+$(ARM_ELF): $(ARM_OBJECTS) $(ARM_PQCORE_LIB) linker/qemu_arm_mps2.ld
 	$(ARM_CXX) $(ARM_FLAGS) -T linker/qemu_arm_mps2.ld \
 		-Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments \
-		-Wl,-Map=$(ARM_BUILD)/pqfw_firmware_cortexm3.map $(ARM_OBJECTS) -o $@
+		-Wl,-Map=$(ARM_BUILD)/pqfw_firmware_cortexm3.map $(ARM_OBJECTS) $(ARM_PQCORE_LIB) -o $@
 
 # Static stack gate, run once per platform configuration against that
 # platform's declared budget (config/stack_budgets.txt, ADR 0008).

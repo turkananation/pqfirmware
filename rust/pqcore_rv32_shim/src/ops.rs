@@ -28,7 +28,7 @@ use pqcore_fndsa::{
     FnDsa512Signature,
 };
 use pqcore_hash::{
-    Sha256, Sha384, Sha512, Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256, keccak_f1600,
+    keccak_f1600, Sha256, Sha384, Sha3_256, Sha3_384, Sha3_512, Sha512, Shake128, Shake256,
 };
 use pqcore_hqc::{
     Hqc128, Hqc128Ciphertext, Hqc128EncapsulationKey, Hqc192, Hqc192Ciphertext,
@@ -43,14 +43,14 @@ use pqcore_mlkem::{
     MlKem1024, MlKem1024Ciphertext, MlKem1024EncapsulationKey, MlKem512, MlKem512Ciphertext,
     MlKem512EncapsulationKey, MlKem768, MlKem768Ciphertext, MlKem768EncapsulationKey,
 };
-use pqcore_secret::{SecretBytes, zeroize_volatile};
+use pqcore_secret::{zeroize_volatile, SecretBytes};
 use pqcore_slhdsa::{
     PortableSlhDsaKernel, PreHash, SignWorkspace, SlhDsaSha2_128f, SlhDsaSha2_128s,
     SlhDsaSha2_192f, SlhDsaSha2_192s, SlhDsaSha2_256f, SlhDsaSha2_256s, SlhDsaShake128f,
     SlhDsaShake128s, SlhDsaShake192f, SlhDsaShake192s, SlhDsaShake256f, SlhDsaShake256s,
 };
+use pqcore_types::traits::{Rbg, Signature};
 use pqcore_types::ParameterSet;
-use pqcore_types::traits::{Kem, Rbg, Signature};
 
 use crate::abi::{
     input, input_buffer, input_buffer_any, map_error, output, output_buffer, set_service,
@@ -216,7 +216,17 @@ pub unsafe extern "C" fn pqfw_shim_sha384(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, 48, service_out, need::SHA384, sha384_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            48,
+            service_out,
+            need::SHA384,
+            sha384_impl,
+        )
+    }
 }
 /// `pqfw_shim_sha512`: shim-only extension (no authoritative ABI entry).
 #[no_mangle]
@@ -228,7 +238,17 @@ pub unsafe extern "C" fn pqfw_shim_sha512(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, 64, service_out, need::SHA512, sha512_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            64,
+            service_out,
+            need::SHA512,
+            sha512_impl,
+        )
+    }
 }
 /// `pqfw_shim_sha3_384`: shim-only extension (no authoritative ABI entry).
 #[no_mangle]
@@ -240,7 +260,17 @@ pub unsafe extern "C" fn pqfw_shim_sha3_384(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, 48, service_out, need::SHA3_384, sha3_384_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            48,
+            service_out,
+            need::SHA3_384,
+            sha3_384_impl,
+        )
+    }
 }
 /// `pqfw_shim_sha3_512`: shim-only extension (no authoritative ABI entry).
 #[no_mangle]
@@ -252,7 +282,17 @@ pub unsafe extern "C" fn pqfw_shim_sha3_512(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { hash_export(data, len, digest_out, 64, service_out, need::SHA3_512, sha3_512_impl) }
+    unsafe {
+        hash_export(
+            data,
+            len,
+            digest_out,
+            64,
+            service_out,
+            need::SHA3_512,
+            sha3_512_impl,
+        )
+    }
 }
 
 pub fn shake128_impl(message: &[u8], out: &mut [u8]) -> Result<(), PqcoreError> {
@@ -345,7 +385,17 @@ pub unsafe extern "C" fn pqcore_module_shake128(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { shake_export(data, len, out, out_len, service_out, need::SHAKE128, shake128_impl) }
+    unsafe {
+        shake_export(
+            data,
+            len,
+            out,
+            out_len,
+            service_out,
+            need::SHAKE128,
+            shake128_impl,
+        )
+    }
 }
 
 /// `pqcore_module_shake256`.
@@ -363,7 +413,17 @@ pub unsafe extern "C" fn pqcore_module_shake256(
     service_out: *mut PqcoreServiceOutput,
 ) -> PqcoreError {
     // SAFETY: forwarded contract.
-    unsafe { shake_export(data, len, out, out_len, service_out, need::SHAKE256, shake256_impl) }
+    unsafe {
+        shake_export(
+            data,
+            len,
+            out,
+            out_len,
+            service_out,
+            need::SHAKE256,
+            shake256_impl,
+        )
+    }
 }
 
 /// `pqcore_module_keccak_permute`: applies Keccak-f[1600] to 1, 2 or 4
@@ -1177,18 +1237,174 @@ mldsa_set!(
     crate::workspace::lease_mldsa87_verify
 );
 
-slhdsa_set!(slhdsa128s, SlhDsaSha2_128s, 32, 64, 16, 7856, need::SLHDSA128S_KEYGEN, need::SLHDSA128S_SIGN, need::SLHDSA128S_VERIFY, pqcore_slhdsa128s_keygen, pqcore_slhdsa128s_sign, pqcore_slhdsa128s_verify);
-slhdsa_set!(slhdsa128f, SlhDsaSha2_128f, 32, 64, 16, 17088, need::SLHDSA128F_KEYGEN, need::SLHDSA128F_SIGN, need::SLHDSA128F_VERIFY, pqcore_slhdsa128f_keygen, pqcore_slhdsa128f_sign, pqcore_slhdsa128f_verify);
-slhdsa_set!(slhdsa192s, SlhDsaSha2_192s, 48, 96, 24, 16224, need::SLHDSA192S_KEYGEN, need::SLHDSA192S_SIGN, need::SLHDSA192S_VERIFY, pqcore_slhdsa192s_keygen, pqcore_slhdsa192s_sign, pqcore_slhdsa192s_verify);
-slhdsa_set!(slhdsa192f, SlhDsaSha2_192f, 48, 96, 24, 35664, need::SLHDSA192F_KEYGEN, need::SLHDSA192F_SIGN, need::SLHDSA192F_VERIFY, pqcore_slhdsa192f_keygen, pqcore_slhdsa192f_sign, pqcore_slhdsa192f_verify);
-slhdsa_set!(slhdsa256s, SlhDsaSha2_256s, 64, 128, 32, 29792, need::SLHDSA256S_KEYGEN, need::SLHDSA256S_SIGN, need::SLHDSA256S_VERIFY, pqcore_slhdsa256s_keygen, pqcore_slhdsa256s_sign, pqcore_slhdsa256s_verify);
-slhdsa_set!(slhdsa256f, SlhDsaSha2_256f, 64, 128, 32, 49856, need::SLHDSA256F_KEYGEN, need::SLHDSA256F_SIGN, need::SLHDSA256F_VERIFY, pqcore_slhdsa256f_keygen, pqcore_slhdsa256f_sign, pqcore_slhdsa256f_verify);
-slhdsa_set!(slhdsa_shake128s, SlhDsaShake128s, 32, 64, 16, 7856, need::SLHDSA_SHAKE_128S_KEYGEN, need::SLHDSA_SHAKE_128S_SIGN, need::SLHDSA_SHAKE_128S_VERIFY, pqcore_slhdsa_shake128s_keygen, pqcore_slhdsa_shake128s_sign, pqcore_slhdsa_shake128s_verify);
-slhdsa_set!(slhdsa_shake128f, SlhDsaShake128f, 32, 64, 16, 17088, need::SLHDSA_SHAKE_128F_KEYGEN, need::SLHDSA_SHAKE_128F_SIGN, need::SLHDSA_SHAKE_128F_VERIFY, pqcore_slhdsa_shake128f_keygen, pqcore_slhdsa_shake128f_sign, pqcore_slhdsa_shake128f_verify);
-slhdsa_set!(slhdsa_shake192s, SlhDsaShake192s, 48, 96, 24, 16224, need::SLHDSA_SHAKE_192S_KEYGEN, need::SLHDSA_SHAKE_192S_SIGN, need::SLHDSA_SHAKE_192S_VERIFY, pqcore_slhdsa_shake192s_keygen, pqcore_slhdsa_shake192s_sign, pqcore_slhdsa_shake192s_verify);
-slhdsa_set!(slhdsa_shake192f, SlhDsaShake192f, 48, 96, 24, 35664, need::SLHDSA_SHAKE_192F_KEYGEN, need::SLHDSA_SHAKE_192F_SIGN, need::SLHDSA_SHAKE_192F_VERIFY, pqcore_slhdsa_shake192f_keygen, pqcore_slhdsa_shake192f_sign, pqcore_slhdsa_shake192f_verify);
-slhdsa_set!(slhdsa_shake256s, SlhDsaShake256s, 64, 128, 32, 29792, need::SLHDSA_SHAKE_256S_KEYGEN, need::SLHDSA_SHAKE_256S_SIGN, need::SLHDSA_SHAKE_256S_VERIFY, pqcore_slhdsa_shake256s_keygen, pqcore_slhdsa_shake256s_sign, pqcore_slhdsa_shake256s_verify);
-slhdsa_set!(slhdsa_shake256f, SlhDsaShake256f, 64, 128, 32, 49856, need::SLHDSA_SHAKE_256F_KEYGEN, need::SLHDSA_SHAKE_256F_SIGN, need::SLHDSA_SHAKE_256F_VERIFY, pqcore_slhdsa_shake256f_keygen, pqcore_slhdsa_shake256f_sign, pqcore_slhdsa_shake256f_verify);
+slhdsa_set!(
+    slhdsa128s,
+    SlhDsaSha2_128s,
+    32,
+    64,
+    16,
+    7856,
+    need::SLHDSA128S_KEYGEN,
+    need::SLHDSA128S_SIGN,
+    need::SLHDSA128S_VERIFY,
+    pqcore_slhdsa128s_keygen,
+    pqcore_slhdsa128s_sign,
+    pqcore_slhdsa128s_verify
+);
+slhdsa_set!(
+    slhdsa128f,
+    SlhDsaSha2_128f,
+    32,
+    64,
+    16,
+    17088,
+    need::SLHDSA128F_KEYGEN,
+    need::SLHDSA128F_SIGN,
+    need::SLHDSA128F_VERIFY,
+    pqcore_slhdsa128f_keygen,
+    pqcore_slhdsa128f_sign,
+    pqcore_slhdsa128f_verify
+);
+slhdsa_set!(
+    slhdsa192s,
+    SlhDsaSha2_192s,
+    48,
+    96,
+    24,
+    16224,
+    need::SLHDSA192S_KEYGEN,
+    need::SLHDSA192S_SIGN,
+    need::SLHDSA192S_VERIFY,
+    pqcore_slhdsa192s_keygen,
+    pqcore_slhdsa192s_sign,
+    pqcore_slhdsa192s_verify
+);
+slhdsa_set!(
+    slhdsa192f,
+    SlhDsaSha2_192f,
+    48,
+    96,
+    24,
+    35664,
+    need::SLHDSA192F_KEYGEN,
+    need::SLHDSA192F_SIGN,
+    need::SLHDSA192F_VERIFY,
+    pqcore_slhdsa192f_keygen,
+    pqcore_slhdsa192f_sign,
+    pqcore_slhdsa192f_verify
+);
+slhdsa_set!(
+    slhdsa256s,
+    SlhDsaSha2_256s,
+    64,
+    128,
+    32,
+    29792,
+    need::SLHDSA256S_KEYGEN,
+    need::SLHDSA256S_SIGN,
+    need::SLHDSA256S_VERIFY,
+    pqcore_slhdsa256s_keygen,
+    pqcore_slhdsa256s_sign,
+    pqcore_slhdsa256s_verify
+);
+slhdsa_set!(
+    slhdsa256f,
+    SlhDsaSha2_256f,
+    64,
+    128,
+    32,
+    49856,
+    need::SLHDSA256F_KEYGEN,
+    need::SLHDSA256F_SIGN,
+    need::SLHDSA256F_VERIFY,
+    pqcore_slhdsa256f_keygen,
+    pqcore_slhdsa256f_sign,
+    pqcore_slhdsa256f_verify
+);
+slhdsa_set!(
+    slhdsa_shake128s,
+    SlhDsaShake128s,
+    32,
+    64,
+    16,
+    7856,
+    need::SLHDSA_SHAKE_128S_KEYGEN,
+    need::SLHDSA_SHAKE_128S_SIGN,
+    need::SLHDSA_SHAKE_128S_VERIFY,
+    pqcore_slhdsa_shake128s_keygen,
+    pqcore_slhdsa_shake128s_sign,
+    pqcore_slhdsa_shake128s_verify
+);
+slhdsa_set!(
+    slhdsa_shake128f,
+    SlhDsaShake128f,
+    32,
+    64,
+    16,
+    17088,
+    need::SLHDSA_SHAKE_128F_KEYGEN,
+    need::SLHDSA_SHAKE_128F_SIGN,
+    need::SLHDSA_SHAKE_128F_VERIFY,
+    pqcore_slhdsa_shake128f_keygen,
+    pqcore_slhdsa_shake128f_sign,
+    pqcore_slhdsa_shake128f_verify
+);
+slhdsa_set!(
+    slhdsa_shake192s,
+    SlhDsaShake192s,
+    48,
+    96,
+    24,
+    16224,
+    need::SLHDSA_SHAKE_192S_KEYGEN,
+    need::SLHDSA_SHAKE_192S_SIGN,
+    need::SLHDSA_SHAKE_192S_VERIFY,
+    pqcore_slhdsa_shake192s_keygen,
+    pqcore_slhdsa_shake192s_sign,
+    pqcore_slhdsa_shake192s_verify
+);
+slhdsa_set!(
+    slhdsa_shake192f,
+    SlhDsaShake192f,
+    48,
+    96,
+    24,
+    35664,
+    need::SLHDSA_SHAKE_192F_KEYGEN,
+    need::SLHDSA_SHAKE_192F_SIGN,
+    need::SLHDSA_SHAKE_192F_VERIFY,
+    pqcore_slhdsa_shake192f_keygen,
+    pqcore_slhdsa_shake192f_sign,
+    pqcore_slhdsa_shake192f_verify
+);
+slhdsa_set!(
+    slhdsa_shake256s,
+    SlhDsaShake256s,
+    64,
+    128,
+    32,
+    29792,
+    need::SLHDSA_SHAKE_256S_KEYGEN,
+    need::SLHDSA_SHAKE_256S_SIGN,
+    need::SLHDSA_SHAKE_256S_VERIFY,
+    pqcore_slhdsa_shake256s_keygen,
+    pqcore_slhdsa_shake256s_sign,
+    pqcore_slhdsa_shake256s_verify
+);
+slhdsa_set!(
+    slhdsa_shake256f,
+    SlhDsaShake256f,
+    64,
+    128,
+    32,
+    49856,
+    need::SLHDSA_SHAKE_256F_KEYGEN,
+    need::SLHDSA_SHAKE_256F_SIGN,
+    need::SLHDSA_SHAKE_256F_VERIFY,
+    pqcore_slhdsa_shake256f_keygen,
+    pqcore_slhdsa_shake256f_sign,
+    pqcore_slhdsa_shake256f_verify
+);
 
 // ---------------------------------------------------------------------------
 // SLH-DSA-SHA2-128f pre-hash entry points (HashSLH-DSA).
@@ -1449,22 +1665,18 @@ macro_rules! fndsa_set {
                 Ok(written)
             }
 
-            /// Key generation from a 48-byte DRBG seed.
-            /// NOTE: workspace path temporarily disabled (correctness fallback).
+            /// Key generation from a 48-byte DRBG seed, using a caller-owned
+            /// workspace (static BSS lease in the C ABI path).
             pub fn keygen(
                 rbg: &mut impl Rbg,
                 pk_out: &mut [u8],
                 sk_out: &mut [u8],
             ) -> Result<u32, PqcoreError> {
-                let mut seed = [0_u8; 48];
-                rbg.fill(&mut seed).map_err(map_error)?;
-                let result = <$set>::keygen_derand(&seed);
-                zeroize_volatile(&mut seed);
-                let (pk, sk) = result.map_err(map_error)?;
-                let sk: $sk_ty = sk;
-                let mut written = write_out(pk_out, pk.as_bytes())?;
-                written += write_out(sk_out, sk.as_secret_slice())?;
-                Ok(written)
+                let mut lease = match crate::workspace::lease_fndsa_keygen() {
+                    Some(lease) => lease,
+                    None => return Err(crate::workspace::workspace_busy()),
+                };
+                keygen_with_workspace(rbg, pk_out, sk_out, lease.workspace())
             }
 
             pub fn sign_with_workspace(
@@ -1498,7 +1710,9 @@ macro_rules! fndsa_set {
                     zeroize_volatile(&mut seed);
                     map_error(e)
                 })?;
-                let result = <$set>::sign_with_seed_with_workspace(&sk, message, &nonce, &seed, &mut sig, workspace);
+                let result = <$set>::sign_with_seed_with_workspace(
+                    &sk, message, &nonce, &seed, &mut sig, workspace,
+                );
                 zeroize_volatile(&mut nonce);
                 zeroize_volatile(&mut seed);
                 // `sk` zeroizes when it drops here.
@@ -1703,258 +1917,546 @@ fndsa_set!(
 // secrets).
 // ---------------------------------------------------------------------------
 
-macro_rules! kem_set {
-    (
-        $module:ident, $set:ty,
-        $ek_ty:ty, $dk_ty:ty, $ct_ty:ty,
-        $ek_n:expr, $dk_n:expr, $ct_n:expr, $ss_n:expr,
-        $need_keygen:expr, $need_encaps:expr, $need_decaps:expr,
-        $export_keygen:ident, $export_encaps:ident, $export_decaps:ident
-    ) => {
-        pub mod $module {
-            use super::*;
+pub mod mlkem512 {
+    use super::*;
+    use crate::workspace::{lease_mlkem_decaps, lease_mlkem_encaps, lease_mlkem_keygen};
 
-            pub const ENCAPSULATION_KEY_BYTES: usize = $ek_n;
-            pub const DECAPSULATION_KEY_BYTES: usize = $dk_n;
-            pub const CIPHERTEXT_BYTES: usize = $ct_n;
-            pub const SHARED_SECRET_BYTES: usize = $ss_n;
+    pub const ENCAPSULATION_KEY_BYTES: usize = 800;
+    pub const DECAPSULATION_KEY_BYTES: usize = 1632;
+    pub const CIPHERTEXT_BYTES: usize = 768;
+    pub const SHARED_SECRET_BYTES: usize = 32;
 
-            pub fn keygen(
-                rbg: &mut impl Rbg,
-                ek_out: &mut [u8],
-                dk_out: &mut [u8],
-            ) -> Result<u32, PqcoreError> {
-                let (ek, dk) = <$set as Kem>::keygen(rbg).map_err(map_error)?;
-                let dk: $dk_ty = dk;
-                let mut written = write_out(ek_out, ek.as_ref())?;
-                written += write_out(dk_out, dk.as_secret_slice())?;
-                Ok(written)
+    pub fn keygen(
+        rbg: &mut impl Rbg,
+        ek_out: &mut [u8],
+        dk_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let mut d = [0_u8; 32];
+        let mut z = [0_u8; 32];
+        rbg.fill(&mut d).map_err(map_error)?;
+        rbg.fill(&mut z).map_err(map_error)?;
+        let mut lease = lease_mlkem_keygen()?;
+        let result =
+            MlKem512::keygen_derand_with_workspace(&d, &z, lease.workspace()).map_err(map_error);
+        zeroize_volatile(&mut d);
+        zeroize_volatile(&mut z);
+        let (ek, dk) = result?;
+        let mut written = write_out(ek_out, ek.as_ref())?;
+        written += write_out(dk_out, dk.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn encaps(
+        rbg: &mut impl Rbg,
+        ek_in: &[u8],
+        ct_out: &mut [u8],
+        ss_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let ek = <MlKem512EncapsulationKey>::from_bytes(ek_in).map_err(map_error)?;
+        let mut message = [0_u8; 32];
+        rbg.fill(&mut message).map_err(map_error)?;
+        let mut lease = lease_mlkem_encaps()?;
+        let result = MlKem512::encaps_derand_with_workspace(&ek, &message, lease.workspace())
+            .map_err(map_error);
+        zeroize_volatile(&mut message);
+        let (ct, ss) = result?;
+        let mut written = write_out(ct_out, ct.as_ref())?;
+        written += write_out(ss_out, ss.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn decaps(dk_in: &[u8], ct_in: &[u8], ss_out: &mut [u8]) -> Result<u32, PqcoreError> {
+        if dk_in.len() != 1632 {
+            return Err(PqcoreError::invalid_length(DETAIL_BUFFER_LENGTH));
+        }
+        let mut dk = <SecretBytes<1632>>::zeroed();
+        for (dst, src) in dk.as_mut_secret_slice().iter_mut().zip(dk_in.iter()) {
+            *dst = *src;
+        }
+        let ct = <MlKem512Ciphertext>::from_bytes(ct_in).map_err(map_error)?;
+        let mut lease = lease_mlkem_decaps()?;
+        let ss = MlKem512::decaps_with_workspace(&dk, &ct, lease.workspace()).map_err(map_error)?;
+        write_out(ss_out, ss.as_secret_slice())
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem512_keygen(
+        _handle: u64,
+        encapsulation_key_out: PqcoreBuffer,
+        decapsulation_key_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM512_KEYGEN) {
+            return error;
+        }
+        let ek = match unsafe { output_buffer(encapsulation_key_out, 800) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let dk = match unsafe { output_buffer(decapsulation_key_out, 1632) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match keygen(&mut DrbgRbg, ek, dk) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
             }
-
-            pub fn encaps(
-                rbg: &mut impl Rbg,
-                ek_in: &[u8],
-                ct_out: &mut [u8],
-                ss_out: &mut [u8],
-            ) -> Result<u32, PqcoreError> {
-                let ek = <$ek_ty>::from_bytes(ek_in).map_err(map_error)?;
-                let (ct, ss) = <$set as Kem>::encaps(&ek, rbg).map_err(map_error)?;
-                let mut written = write_out(ct_out, ct.as_ref())?;
-                written += write_out(ss_out, ss.as_secret_slice())?;
-                Ok(written)
-            }
-
-            pub fn decaps(
-                dk_in: &[u8],
-                ct_in: &[u8],
-                ss_out: &mut [u8],
-            ) -> Result<u32, PqcoreError> {
-                if dk_in.len() != $dk_n {
-                    return Err(PqcoreError::invalid_length(DETAIL_BUFFER_LENGTH));
-                }
-                let mut dk = <$dk_ty>::zeroed();
-                for (dst, src) in dk.as_mut_secret_slice().iter_mut().zip(dk_in.iter()) {
-                    *dst = *src;
-                }
-                let ct = <$ct_ty>::from_bytes(ct_in).map_err(map_error)?;
-                let ss = <$set as Kem>::decaps(&dk, &ct).map_err(map_error)?;
-                // `dk` zeroizes when it drops here.
-                write_out(ss_out, ss.as_secret_slice())
-            }
-
-            /// KEM key generation export.
-            ///
-            /// # Safety
-            ///
-            /// Standard C ABI buffer contract.
-            #[no_mangle]
-            pub unsafe extern "C" fn $export_keygen(
-                _handle: u64,
-                encapsulation_key_out: PqcoreBuffer,
-                decapsulation_key_out: PqcoreBuffer,
-                service_out: *mut PqcoreServiceOutput,
-            ) -> PqcoreError {
-                if service_out.is_null() {
-                    return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
-                }
-                if let Err(error) = guard($need_keygen) {
-                    return error;
-                }
-                // SAFETY: forwarded contract; exact lengths validated here.
-                let ek = match unsafe { output_buffer(encapsulation_key_out, $ek_n) } {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error,
-                };
-                // SAFETY: forwarded contract; the buffers must not alias.
-                let dk = match unsafe { output_buffer(decapsulation_key_out, $dk_n) } {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error,
-                };
-                match keygen(&mut DrbgRbg, ek, dk) {
-                    Ok(written) => {
-                        // SAFETY: `service_out` is non-null and valid for one write.
-                        unsafe { set_service(service_out, written) };
-                        PqcoreError::OK
-                    }
-                    Err(error) => {
-                        zeroize_volatile(ek);
-                        zeroize_volatile(dk);
-                        error
-                    }
-                }
-            }
-
-            /// Encapsulation export.
-            ///
-            /// # Safety
-            ///
-            /// Standard C ABI buffer contract.
-            #[no_mangle]
-            pub unsafe extern "C" fn $export_encaps(
-                _handle: u64,
-                encapsulation_key: PqcoreConstBuffer,
-                ciphertext_out: PqcoreBuffer,
-                shared_secret_out: PqcoreBuffer,
-                service_out: *mut PqcoreServiceOutput,
-            ) -> PqcoreError {
-                if service_out.is_null() {
-                    return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
-                }
-                if let Err(error) = guard($need_encaps) {
-                    return error;
-                }
-                // SAFETY: forwarded contract; exact length validated here.
-                let ek = match unsafe { input_buffer(encapsulation_key, $ek_n) } {
-                    Ok(b) => b,
-                    Err(e) => return e,
-                };
-                // SAFETY: forwarded contract; exact length validated here.
-                let ct = match unsafe { output_buffer(ciphertext_out, $ct_n) } {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error,
-                };
-                // SAFETY: forwarded contract; exact length validated here.
-                let ss = match unsafe { output_buffer(shared_secret_out, $ss_n) } {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error,
-                };
-                match encaps(&mut DrbgRbg, ek, ct, ss) {
-                    Ok(written) => {
-                        // SAFETY: `service_out` is non-null and valid for one write.
-                        unsafe { set_service(service_out, written) };
-                        PqcoreError::OK
-                    }
-                    Err(error) => {
-                        zeroize_volatile(ct);
-                        zeroize_volatile(ss);
-                        error
-                    }
-                }
-            }
-
-            /// Decapsulation export.
-            ///
-            /// # Safety
-            ///
-            /// Standard C ABI buffer contract.
-            #[no_mangle]
-            pub unsafe extern "C" fn $export_decaps(
-                _handle: u64,
-                decapsulation_key: PqcoreConstBuffer,
-                ciphertext: PqcoreConstBuffer,
-                shared_secret_out: PqcoreBuffer,
-                service_out: *mut PqcoreServiceOutput,
-            ) -> PqcoreError {
-                if service_out.is_null() {
-                    return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
-                }
-                if let Err(error) = guard($need_decaps) {
-                    return error;
-                }
-                // SAFETY: forwarded contract; exact length validated here.
-                let dk = match unsafe { input_buffer(decapsulation_key, $dk_n) } {
-                    Ok(b) => b,
-                    Err(e) => return e,
-                };
-                // SAFETY: forwarded contract; exact length validated here.
-                let ct = match unsafe { input_buffer(ciphertext, $ct_n) } {
-                    Ok(b) => b,
-                    Err(e) => return e,
-                };
-                // SAFETY: forwarded contract; exact length validated here.
-                let ss = match unsafe { output_buffer(shared_secret_out, $ss_n) } {
-                    Ok(bytes) => bytes,
-                    Err(error) => return error,
-                };
-                match decaps(dk, ct, ss) {
-                    Ok(written) => {
-                        // SAFETY: `service_out` is non-null and valid for one write.
-                        unsafe { set_service(service_out, written) };
-                        PqcoreError::OK
-                    }
-                    Err(error) => {
-                        zeroize_volatile(ss);
-                        error
-                    }
-                }
+            Err(error) => {
+                zeroize_volatile(ek);
+                zeroize_volatile(dk);
+                error
             }
         }
-    };
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem512_encaps(
+        _handle: u64,
+        encapsulation_key: PqcoreConstBuffer,
+        ciphertext_out: PqcoreBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM512_ENCAPS) {
+            return error;
+        }
+        let ek = match unsafe { input_buffer(encapsulation_key, 800) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { output_buffer(ciphertext_out, 768) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match encaps(&mut DrbgRbg, ek, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ct);
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem512_decaps(
+        _handle: u64,
+        decapsulation_key: PqcoreConstBuffer,
+        ciphertext: PqcoreConstBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM512_DECAPS) {
+            return error;
+        }
+        let dk = match unsafe { input_buffer(decapsulation_key, 1632) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { input_buffer(ciphertext, 768) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match decaps(dk, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
 }
 
-kem_set!(
-    mlkem512,
-    MlKem512,
-    MlKem512EncapsulationKey,
-    SecretBytes<1632>,
-    MlKem512Ciphertext,
-    800,
-    1632,
-    768,
-    32,
-    need::MLKEM512_KEYGEN,
-    need::MLKEM512_ENCAPS,
-    need::MLKEM512_DECAPS,
-    pqcore_mlkem512_keygen,
-    pqcore_mlkem512_encaps,
-    pqcore_mlkem512_decaps
-);
+pub mod mlkem768 {
+    use super::*;
+    use crate::workspace::{lease_mlkem_decaps, lease_mlkem_encaps, lease_mlkem_keygen};
 
-kem_set!(
-    mlkem768,
-    MlKem768,
-    MlKem768EncapsulationKey,
-    SecretBytes<2400>,
-    MlKem768Ciphertext,
-    1184,
-    2400,
-    1088,
-    32,
-    need::MLKEM768_KEYGEN,
-    need::MLKEM768_ENCAPS,
-    need::MLKEM768_DECAPS,
-    pqcore_mlkem768_keygen,
-    pqcore_mlkem768_encaps,
-    pqcore_mlkem768_decaps
-);
+    pub const ENCAPSULATION_KEY_BYTES: usize = 1184;
+    pub const DECAPSULATION_KEY_BYTES: usize = 2400;
+    pub const CIPHERTEXT_BYTES: usize = 1088;
+    pub const SHARED_SECRET_BYTES: usize = 32;
 
-kem_set!(
-    mlkem1024,
-    MlKem1024,
-    MlKem1024EncapsulationKey,
-    SecretBytes<3168>,
-    MlKem1024Ciphertext,
-    1568,
-    3168,
-    1568,
-    32,
-    need::MLKEM1024_KEYGEN,
-    need::MLKEM1024_ENCAPS,
-    need::MLKEM1024_DECAPS,
-    pqcore_mlkem1024_keygen,
-    pqcore_mlkem1024_encaps,
-    pqcore_mlkem1024_decaps
-);
+    pub fn keygen(
+        rbg: &mut impl Rbg,
+        ek_out: &mut [u8],
+        dk_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let mut d = [0_u8; 32];
+        let mut z = [0_u8; 32];
+        rbg.fill(&mut d).map_err(map_error)?;
+        rbg.fill(&mut z).map_err(map_error)?;
+        let mut lease = lease_mlkem_keygen()?;
+        let result =
+            MlKem768::keygen_derand_with_workspace(&d, &z, lease.workspace()).map_err(map_error);
+        zeroize_volatile(&mut d);
+        zeroize_volatile(&mut z);
+        let (ek, dk) = result?;
+        let mut written = write_out(ek_out, ek.as_ref())?;
+        written += write_out(dk_out, dk.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn encaps(
+        rbg: &mut impl Rbg,
+        ek_in: &[u8],
+        ct_out: &mut [u8],
+        ss_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let ek = <MlKem768EncapsulationKey>::from_bytes(ek_in).map_err(map_error)?;
+        let mut message = [0_u8; 32];
+        rbg.fill(&mut message).map_err(map_error)?;
+        let mut lease = lease_mlkem_encaps()?;
+        let result = MlKem768::encaps_derand_with_workspace(&ek, &message, lease.workspace())
+            .map_err(map_error);
+        zeroize_volatile(&mut message);
+        let (ct, ss) = result?;
+        let mut written = write_out(ct_out, ct.as_ref())?;
+        written += write_out(ss_out, ss.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn decaps(dk_in: &[u8], ct_in: &[u8], ss_out: &mut [u8]) -> Result<u32, PqcoreError> {
+        if dk_in.len() != 2400 {
+            return Err(PqcoreError::invalid_length(DETAIL_BUFFER_LENGTH));
+        }
+        let mut dk = <SecretBytes<2400>>::zeroed();
+        for (dst, src) in dk.as_mut_secret_slice().iter_mut().zip(dk_in.iter()) {
+            *dst = *src;
+        }
+        let ct = <MlKem768Ciphertext>::from_bytes(ct_in).map_err(map_error)?;
+        let mut lease = lease_mlkem_decaps()?;
+        let ss = MlKem768::decaps_with_workspace(&dk, &ct, lease.workspace()).map_err(map_error)?;
+        write_out(ss_out, ss.as_secret_slice())
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem768_keygen(
+        _handle: u64,
+        encapsulation_key_out: PqcoreBuffer,
+        decapsulation_key_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM768_KEYGEN) {
+            return error;
+        }
+        let ek = match unsafe { output_buffer(encapsulation_key_out, 1184) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let dk = match unsafe { output_buffer(decapsulation_key_out, 2400) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match keygen(&mut DrbgRbg, ek, dk) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ek);
+                zeroize_volatile(dk);
+                error
+            }
+        }
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem768_encaps(
+        _handle: u64,
+        encapsulation_key: PqcoreConstBuffer,
+        ciphertext_out: PqcoreBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM768_ENCAPS) {
+            return error;
+        }
+        let ek = match unsafe { input_buffer(encapsulation_key, 1184) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { output_buffer(ciphertext_out, 1088) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match encaps(&mut DrbgRbg, ek, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ct);
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem768_decaps(
+        _handle: u64,
+        decapsulation_key: PqcoreConstBuffer,
+        ciphertext: PqcoreConstBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM768_DECAPS) {
+            return error;
+        }
+        let dk = match unsafe { input_buffer(decapsulation_key, 2400) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { input_buffer(ciphertext, 1088) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match decaps(dk, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
+}
+
+pub mod mlkem1024 {
+    use super::*;
+    use crate::workspace::{lease_mlkem_decaps, lease_mlkem_encaps, lease_mlkem_keygen};
+
+    pub const ENCAPSULATION_KEY_BYTES: usize = 1568;
+    pub const DECAPSULATION_KEY_BYTES: usize = 3168;
+    pub const CIPHERTEXT_BYTES: usize = 1568;
+    pub const SHARED_SECRET_BYTES: usize = 32;
+
+    pub fn keygen(
+        rbg: &mut impl Rbg,
+        ek_out: &mut [u8],
+        dk_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let mut d = [0_u8; 32];
+        let mut z = [0_u8; 32];
+        rbg.fill(&mut d).map_err(map_error)?;
+        rbg.fill(&mut z).map_err(map_error)?;
+        let mut lease = lease_mlkem_keygen()?;
+        let result =
+            MlKem1024::keygen_derand_with_workspace(&d, &z, lease.workspace()).map_err(map_error);
+        zeroize_volatile(&mut d);
+        zeroize_volatile(&mut z);
+        let (ek, dk) = result?;
+        let mut written = write_out(ek_out, ek.as_ref())?;
+        written += write_out(dk_out, dk.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn encaps(
+        rbg: &mut impl Rbg,
+        ek_in: &[u8],
+        ct_out: &mut [u8],
+        ss_out: &mut [u8],
+    ) -> Result<u32, PqcoreError> {
+        let ek = <MlKem1024EncapsulationKey>::from_bytes(ek_in).map_err(map_error)?;
+        let mut message = [0_u8; 32];
+        rbg.fill(&mut message).map_err(map_error)?;
+        let mut lease = lease_mlkem_encaps()?;
+        let result = MlKem1024::encaps_derand_with_workspace(&ek, &message, lease.workspace())
+            .map_err(map_error);
+        zeroize_volatile(&mut message);
+        let (ct, ss) = result?;
+        let mut written = write_out(ct_out, ct.as_ref())?;
+        written += write_out(ss_out, ss.as_secret_slice())?;
+        Ok(written)
+    }
+
+    pub fn decaps(dk_in: &[u8], ct_in: &[u8], ss_out: &mut [u8]) -> Result<u32, PqcoreError> {
+        if dk_in.len() != 3168 {
+            return Err(PqcoreError::invalid_length(DETAIL_BUFFER_LENGTH));
+        }
+        let mut dk = <SecretBytes<3168>>::zeroed();
+        for (dst, src) in dk.as_mut_secret_slice().iter_mut().zip(dk_in.iter()) {
+            *dst = *src;
+        }
+        let ct = <MlKem1024Ciphertext>::from_bytes(ct_in).map_err(map_error)?;
+        let mut lease = lease_mlkem_decaps()?;
+        let ss =
+            MlKem1024::decaps_with_workspace(&dk, &ct, lease.workspace()).map_err(map_error)?;
+        write_out(ss_out, ss.as_secret_slice())
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem1024_keygen(
+        _handle: u64,
+        encapsulation_key_out: PqcoreBuffer,
+        decapsulation_key_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM1024_KEYGEN) {
+            return error;
+        }
+        let ek = match unsafe { output_buffer(encapsulation_key_out, 1568) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let dk = match unsafe { output_buffer(decapsulation_key_out, 3168) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match keygen(&mut DrbgRbg, ek, dk) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ek);
+                zeroize_volatile(dk);
+                error
+            }
+        }
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem1024_encaps(
+        _handle: u64,
+        encapsulation_key: PqcoreConstBuffer,
+        ciphertext_out: PqcoreBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM1024_ENCAPS) {
+            return error;
+        }
+        let ek = match unsafe { input_buffer(encapsulation_key, 1568) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { output_buffer(ciphertext_out, 1568) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match encaps(&mut DrbgRbg, ek, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ct);
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
+
+    /// # Safety
+    /// Standard C ABI buffer contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn pqcore_mlkem1024_decaps(
+        _handle: u64,
+        decapsulation_key: PqcoreConstBuffer,
+        ciphertext: PqcoreConstBuffer,
+        shared_secret_out: PqcoreBuffer,
+        service_out: *mut PqcoreServiceOutput,
+    ) -> PqcoreError {
+        if service_out.is_null() {
+            return PqcoreError::invalid_argument(DETAIL_NULL_POINTER);
+        }
+        if let Err(error) = guard(need::MLKEM1024_DECAPS) {
+            return error;
+        }
+        let dk = match unsafe { input_buffer(decapsulation_key, 3168) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ct = match unsafe { input_buffer(ciphertext, 1568) } {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let ss = match unsafe { output_buffer(shared_secret_out, 32) } {
+            Ok(bytes) => bytes,
+            Err(error) => return error,
+        };
+        match decaps(dk, ct, ss) {
+            Ok(written) => {
+                unsafe { set_service(service_out, written) };
+                PqcoreError::OK
+            }
+            Err(error) => {
+                zeroize_volatile(ss);
+                error
+            }
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // ML-KEM encapsulation-key export (the ek is embedded in the dk).
@@ -2143,7 +2645,10 @@ macro_rules! hqc_set {
                 })?;
                 let mut lease = match crate::workspace::lease_hqc_keygen() {
                     Some(lease) => lease,
-                    None => { zeroize_volatile(&mut seed); return Err(crate::workspace::workspace_busy()); }
+                    None => {
+                        zeroize_volatile(&mut seed);
+                        return Err(crate::workspace::workspace_busy());
+                    }
                 };
                 let result = <$set>::keygen_derand_with_workspace(&seed, lease.workspace());
                 zeroize_volatile(&mut seed);
@@ -2165,11 +2670,13 @@ macro_rules! hqc_set {
                 let ek = <$ek_ty>::from_bytes(ek_in).map_err(map_error)?;
                 let mut message = [0_u8; $msg_n];
                 let mut salt = [0_u8; 16];
-                rbg.fill(&mut message).and_then(|()| rbg.fill(&mut salt)).map_err(|error| {
-                    zeroize_volatile(&mut message);
-                    zeroize_volatile(&mut salt);
-                    map_error(error)
-                })?;
+                rbg.fill(&mut message)
+                    .and_then(|()| rbg.fill(&mut salt))
+                    .map_err(|error| {
+                        zeroize_volatile(&mut message);
+                        zeroize_volatile(&mut salt);
+                        map_error(error)
+                    })?;
                 let mut lease = match crate::workspace::lease_hqc_encaps() {
                     Some(lease) => lease,
                     None => {
@@ -2178,7 +2685,12 @@ macro_rules! hqc_set {
                         return Err(crate::workspace::workspace_busy());
                     }
                 };
-                let result = <$set>::encapsulate_derand_with_workspace(&ek, &message, &salt, lease.workspace());
+                let result = <$set>::encapsulate_derand_with_workspace(
+                    &ek,
+                    &message,
+                    &salt,
+                    lease.workspace(),
+                );
                 zeroize_volatile(&mut message);
                 zeroize_volatile(&mut salt);
                 let (ct, ss) = result.map_err(map_error)?;
@@ -2204,7 +2716,8 @@ macro_rules! hqc_set {
                     Some(lease) => lease,
                     None => return Err(crate::workspace::workspace_busy()),
                 };
-                let ss = <$set>::decapsulate_with_workspace(&dk, &ct, lease.workspace()).map_err(map_error)?;
+                let ss = <$set>::decapsulate_with_workspace(&dk, &ct, lease.workspace())
+                    .map_err(map_error)?;
                 // `dk` zeroizes when it drops here.
                 write_out(ss_out, ss.as_secret_slice())
             }

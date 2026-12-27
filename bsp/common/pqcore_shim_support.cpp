@@ -10,21 +10,41 @@ namespace {
 // The firmware's existing entropy path on qemu: a deterministic test source,
 // clearly not a TRNG. It is shared with the boot entropy check.
 pqfw::bsp::QemuTestEntropy g_entropy;
-pqfw::bsp::Uart16550* g_report_uart = nullptr;
+pqfw::bsp::ShimReportFn g_report = nullptr;
+void* g_report_ctx = nullptr;
+
+void write_str(const char* s) {
+  if (g_report == nullptr) return;
+  g_report(g_report_ctx, s);
+}
+
+void write_hex(pqfw::u32 value) {
+  char buf[11];
+  buf[0] = '0'; buf[1] = 'x';
+  for (int i = 7; i >= 0; --i) {
+    const pqfw::u32 nib = (value >> (static_cast<unsigned>(i) * 4U)) & 0xFU;
+    buf[2 + (7 - i)] = static_cast<char>(nib < 10 ? ('0' + nib) : ('a' + (nib - 10)));
+  }
+  buf[10] = '\0';
+  write_str(buf);
+}
 
 extern "C" void pqfw_shim_report(const uint8_t* name, uint32_t name_len,
                                  uint32_t stack_bytes, int32_t status) {
-  if (g_report_uart == nullptr) {
-    return;
-  }
-  g_report_uart->write("stack op ");
-  g_report_uart->write_bytes(reinterpret_cast<const pqfw::u8*>(name),
-                             name_len);
-  g_report_uart->write(": ");
-  g_report_uart->write_hex(stack_bytes);
-  g_report_uart->write(" bytes status ");
-  g_report_uart->write_hex(static_cast<pqfw::u32>(status));
-  g_report_uart->write("\n");
+  if (g_report == nullptr) return;
+  write_str("stack op ");
+  // name is not NUL-terminated; emit as a temp line by copying in chunks.
+  char buf[96];
+  pqfw::u32 n = name_len;
+  if (n > (sizeof(buf) - 1U)) n = static_cast<pqfw::u32>(sizeof(buf) - 1U);
+  for (pqfw::u32 i = 0; i < n; ++i) buf[i] = static_cast<char>(name[i]);
+  buf[n] = '\0';
+  write_str(buf);
+  write_str(": ");
+  write_hex(stack_bytes);
+  write_str(" bytes status ");
+  write_hex(static_cast<pqfw::u32>(status));
+  write_str("\n");
 }
 
 }  // namespace
@@ -42,10 +62,12 @@ extern "C" int pqfw_entropy_fill(uint8_t* out, uint32_t len) {
 namespace pqfw {
 namespace bsp {
 
-void run_shim_measurement(Uart16550& uart) noexcept {
-  g_report_uart = &uart;
+void run_shim_measurement(ShimReportFn write, void* ctx) noexcept {
+  g_report = write;
+  g_report_ctx = ctx;
   pqfw_shim_measure_all(&pqfw_shim_report);
-  g_report_uart = nullptr;
+  g_report = nullptr;
+  g_report_ctx = nullptr;
 }
 
 }  // namespace bsp

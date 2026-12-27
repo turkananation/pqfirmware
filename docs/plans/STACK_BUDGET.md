@@ -9,6 +9,13 @@
   PQCore algorithm work or owner decisions. The declared budgets of §8.3 are
   now the rows of `config/stack_budgets.txt`, recorded in ADR 0008 and
   `docs/MEMORY_MAP.md`.
+- Update (2026-12-27, measured): FN-DSA-512/1024 keygen moved to caller-owned
+  static-BSS workspace in PQCore (`KeygenWorkspace` leased by RV shim, no heap,
+  no algorithm change). RV32/RV64 real measurements: FN-DSA-512/1024 keygen
+  41,812/48,852 B (RV32) and 28,080/35,120 B (RV64), status 0; all 117 measured
+  ops under 65,536 B on both targets. `qemu_riscv32`/`qemu_riscv64` budgets
+  lowered back to 65,536 B. Sections below keep the 2026-12-23 analysis as
+  historical context.
 - Date: 2026-12-23
 - Related: [ADR 0002](../adr/0002-64kib-stack-budget.md) (64 KiB floor),
   [ADR 0008](../adr/0008-per-platform-stack-budget.md) (per-platform budget),

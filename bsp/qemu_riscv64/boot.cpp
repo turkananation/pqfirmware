@@ -12,8 +12,8 @@
 // With -DPQFW_STACK_MEASURE (the `run-firmware-riscv64-measure` target) the
 // free stack is painted 0xA5 before each measured call and scanned afterwards.
 // The measurement image is linked with linker/qemu_riscv64_measure.ld: an
-// instrumentation stack (512 KiB) above the declared 320 KiB budget so over-budget
-// operations can be measured once. The normal image is unchanged.
+// instrumentation stack (512 KiB) above the declared 64 KiB budget so measurements
+// can be taken without overflowing. The normal image is unchanged.
 
 #include <array>
 
@@ -208,7 +208,9 @@ extern "C" int pqfw_boot_main() {
   // exercise is impractical under TCG. The self-exercise remains the
   // evidence path in the normal (non-measure) image.
   uart.write("measure: shim operation matrix\n");
-  pqfw::bsp::run_shim_measurement(uart);
+  pqfw::bsp::run_shim_measurement(+[](void* ctx, const char* line) noexcept {
+    static_cast<pqfw::bsp::Uart16550*>(ctx)->write(line);
+  }, &uart);
   uart.write("measure: DONE\n");
   uart.drain();
   return 0;
@@ -261,7 +263,9 @@ extern "C" int pqfw_boot_main() {
   // Per-operation matrix after the whole-boot figure was printed (its
   // instrumentation repaints the stack for every operation).
   uart.write("measure: shim operation matrix\n");
-  pqfw::bsp::run_shim_measurement(uart);
+  pqfw::bsp::run_shim_measurement(+[](void* ctx, const char* line) noexcept {
+    static_cast<pqfw::bsp::Uart16550*>(ctx)->write(line);
+  }, &uart);
 #endif
   uart.drain();
   return code;

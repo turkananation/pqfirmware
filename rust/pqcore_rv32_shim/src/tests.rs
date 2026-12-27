@@ -95,8 +95,15 @@ macro_rules! slhdsa_case {
             let mut workspace = pqcore_slhdsa::SignWorkspace::new();
             let message = b"pqfirmware shim roundtrip";
             ops::$module::keygen(&mut rbg, &mut pk, &mut sk).expect("keygen");
-            ops::$module::sign_with_workspace(&mut rbg, &sk, message, &[], &mut sig, &mut workspace)
-                .expect("sign");
+            ops::$module::sign_with_workspace(
+                &mut rbg,
+                &sk,
+                message,
+                &[],
+                &mut sig,
+                &mut workspace,
+            )
+            .expect("sign");
             ops::$module::verify(&pk, message, &[], &sig).expect("verify");
 
             let mut tampered_signature = sig;
@@ -374,8 +381,16 @@ fn shake_known_answers_and_written() {
     assert_eq!(service.written, 32);
     assert_eq!(service.indicator, 1, "shim must never claim approval");
     // SAFETY: null service record is rejected before anything runs.
-    let error =
-        unsafe { ops::pqcore_module_shake128(0, b"abc".as_ptr(), 3, buffer.as_mut_ptr(), 32, core::ptr::null_mut()) };
+    let error = unsafe {
+        ops::pqcore_module_shake128(
+            0,
+            b"abc".as_ptr(),
+            3,
+            buffer.as_mut_ptr(),
+            32,
+            core::ptr::null_mut(),
+        )
+    };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_NULL_POINTER);
     // SAFETY: zero-length output is rejected by the output helper.
@@ -427,7 +442,11 @@ fn keccak_permute_matches_zero_state_vector() {
         unsafe { ops::pqcore_module_keccak_permute(0, states.as_mut_ptr(), 4, &mut service) };
     assert_eq!(error.code, PQCORE_OK);
     for state in 0..4 {
-        assert_eq!(&states[state * 25..state * 25 + 25], &expected, "state {state}");
+        assert_eq!(
+            &states[state * 25..state * 25 + 25],
+            &expected,
+            "state {state}"
+        );
     }
 
     // state_count must be 1, 2 or 4.
@@ -438,8 +457,9 @@ fn keccak_permute_matches_zero_state_vector() {
     assert_eq!(error.detail, DETAIL_BUFFER_LENGTH);
     // Null service record is rejected first.
     // SAFETY: null service record.
-    let error =
-        unsafe { ops::pqcore_module_keccak_permute(0, states.as_mut_ptr(), 1, core::ptr::null_mut()) };
+    let error = unsafe {
+        ops::pqcore_module_keccak_permute(0, states.as_mut_ptr(), 1, core::ptr::null_mut())
+    };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_NULL_POINTER);
     // Unaligned states are rejected.
@@ -465,18 +485,16 @@ fn integrity_check_compares_sha256() {
     wrong[0] ^= 0xFF;
 
     // SAFETY: local digest arrays with the documented extents.
-    let ok = unsafe {
-        ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, empty_digest.as_ptr())
-    };
+    let ok =
+        unsafe { ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, empty_digest.as_ptr()) };
     assert_eq!(ok.code, PQCORE_OK);
     // SAFETY: as above with a wrong digest.
-    let bad = unsafe {
-        ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, wrong.as_ptr())
-    };
+    let bad = unsafe { ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, wrong.as_ptr()) };
     assert_eq!(bad.code, PQCORE_INTEGRITY_FAILED);
     // A null expected digest is rejected.
     // SAFETY: null digest pointer.
-    let null = unsafe { ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, core::ptr::null()) };
+    let null =
+        unsafe { ops::pqcore_module_integrity_check(0, b"x".as_ptr(), 0, core::ptr::null()) };
     assert_eq!(null.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(null.detail, DETAIL_NULL_POINTER);
 
@@ -486,12 +504,7 @@ fn integrity_check_compares_sha256() {
     let digest = hasher.digest().unwrap();
     // SAFETY: local buffers with the documented extents.
     let ok = unsafe {
-        ops::pqcore_module_integrity_check(
-            0,
-            b"pqfirmware integrity".as_ptr(),
-            20,
-            digest.as_ptr(),
-        )
+        ops::pqcore_module_integrity_check(0, b"pqfirmware integrity".as_ptr(), 20, digest.as_ptr())
     };
     assert_eq!(ok.code, PQCORE_OK);
 }
@@ -574,7 +587,8 @@ fn descriptor_validation_details() {
         reserved: 0,
     };
     // SAFETY: local buffers; the reserved field is deliberately invalid.
-    let error = unsafe { ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, &mut service) };
+    let error =
+        unsafe { ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, &mut service) };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_BUFFER_RESERVED);
 
@@ -585,7 +599,8 @@ fn descriptor_validation_details() {
         reserved: 0,
     };
     // SAFETY: local buffers; the length is deliberately wrong.
-    let error = unsafe { ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, &mut service) };
+    let error =
+        unsafe { ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, &mut service) };
     assert_eq!(error.code, -2);
     assert_eq!(error.detail, DETAIL_BUFFER_LENGTH);
 
@@ -596,7 +611,9 @@ fn descriptor_validation_details() {
         reserved: 0,
     };
     // SAFETY: null service record is rejected first.
-    let error = unsafe { ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, core::ptr::null_mut()) };
+    let error = unsafe {
+        ops::slhdsa128f::pqcore_slhdsa128f_keygen(0, pk_out, sk_out, core::ptr::null_mut())
+    };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_NULL_POINTER);
 }
@@ -644,15 +661,7 @@ fn slhdsa_hash_sign_verify_roundtrip() {
     // SHA-256 pre-hash (OID last byte 0x01) is allowed for category 1.
     // SAFETY: local buffers with the documented extents.
     let error = unsafe {
-        ops::pqcore_slhdsa128f_hash_sign(
-            0,
-            sk_in,
-            msg_in,
-            ctx_in,
-            0x01,
-            sig_out,
-            &mut service,
-        )
+        ops::pqcore_slhdsa128f_hash_sign(0, sk_in, msg_in, ctx_in, 0x01, sig_out, &mut service)
     };
     assert_eq!(error.code, PQCORE_OK);
     assert_eq!(service.written, 17088);
@@ -763,7 +772,9 @@ fn drbg_fails_closed_until_instantiated() {
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     // A null service record is refused by random_bytes first.
     // SAFETY: null service record.
-    let error = unsafe { rng::pqcore_module_random_bytes(0, buffer.as_mut_ptr(), 32, core::ptr::null_mut()) };
+    let error = unsafe {
+        rng::pqcore_module_random_bytes(0, buffer.as_mut_ptr(), 32, core::ptr::null_mut())
+    };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_NULL_POINTER);
 
@@ -773,7 +784,8 @@ fn drbg_fails_closed_until_instantiated() {
     assert_eq!(error.code, PQCORE_OK);
 
     // SAFETY: local buffer and service record.
-    let error = unsafe { rng::pqcore_module_random_bytes(0, buffer.as_mut_ptr(), 32, &mut service) };
+    let error =
+        unsafe { rng::pqcore_module_random_bytes(0, buffer.as_mut_ptr(), 32, &mut service) };
     assert_eq!(error.code, PQCORE_OK);
     assert_eq!(service.indicator, 1, "shim must never claim approval");
     assert_eq!(service.written, 32);
@@ -795,8 +807,7 @@ fn drbg_reseed_and_entropy_callback() {
     let seed32 = [0x44_u8; 32];
     // A null service record is refused.
     // SAFETY: null service record.
-    let error =
-        unsafe { rng::pqcore_module_reseed(0, seed32.as_ptr(), 32, core::ptr::null_mut()) };
+    let error = unsafe { rng::pqcore_module_reseed(0, seed32.as_ptr(), 32, core::ptr::null_mut()) };
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_NULL_POINTER);
     // A too-short seed is refused.
@@ -829,7 +840,10 @@ fn drbg_reseed_and_entropy_callback() {
     assert_eq!(error.code, PQCORE_INVALID_ARGUMENT);
     assert_eq!(error.detail, DETAIL_ENTROPY_CLASS);
     for class in 0..=4_u8 {
-        assert_eq!(rng::pqcore_module_declare_entropy_source(0, class, 256).code, PQCORE_OK);
+        assert_eq!(
+            rng::pqcore_module_declare_entropy_source(0, class, 256).code,
+            PQCORE_OK
+        );
     }
 }
 

@@ -70,7 +70,16 @@ mod harness {
     fn stack_pointer() -> usize {
         let sp: usize;
         // SAFETY: reading the stack pointer has no side effects.
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         unsafe { core::arch::asm!("mv {}, sp", out(reg) sp) };
+        #[cfg(target_arch = "arm")]
+        unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+        #[cfg(target_arch = "aarch64")]
+        unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+        #[cfg(target_arch = "s390x")]
+        unsafe { core::arch::asm!("lgr {}, %r15", out(reg) sp) };
+        #[cfg(not(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm", target_arch = "aarch64", target_arch = "s390x")))]
+        compile_error!("unsupported target arch for stack_pointer");
         sp
     }
 
@@ -218,7 +227,12 @@ mod harness {
                 }
             });
             measure($report, concat!($label, " encaps"), || {
-                match $encaps(&mut rbg, &$ek[..$ek_n], &mut $ct[..$ct_n], &mut $ss[..$ss_n]) {
+                match $encaps(
+                    &mut rbg,
+                    &$ek[..$ek_n],
+                    &mut $ct[..$ct_n],
+                    &mut $ss[..$ss_n],
+                ) {
                     Ok(_) => 0,
                     Err(error) => error.code,
                 }
@@ -433,22 +447,18 @@ mod harness {
                 Err(error) => error.code,
             },
         );
-        measure(
-            report,
-            "SHA-384 hash (64 B)",
-            || match ops::sha384_impl(&msg, &mut digest[..48]) {
+        measure(report, "SHA-384 hash (64 B)", || {
+            match ops::sha384_impl(&msg, &mut digest[..48]) {
                 Ok(_) => 0,
                 Err(error) => error.code,
-            },
-        );
-        measure(
-            report,
-            "SHA-512 hash (64 B)",
-            || match ops::sha512_impl(&msg, &mut digest[..64]) {
+            }
+        });
+        measure(report, "SHA-512 hash (64 B)", || {
+            match ops::sha512_impl(&msg, &mut digest[..64]) {
                 Ok(_) => 0,
                 Err(error) => error.code,
-            },
-        );
+            }
+        });
         measure(
             report,
             "SHA3-384 hash (64 B)",
@@ -502,28 +512,34 @@ mod harness {
         // test bytes through the same code paths the C ABI entry points run.
         let mut seed48 = [0x5A_u8; 48];
         let mut seed32 = [0xA5_u8; 32];
-        measure(report, "DRBG instantiate (48 B seed)", || {
-            match rng::instantiate_from_seed(&seed48) {
+        measure(
+            report,
+            "DRBG instantiate (48 B seed)",
+            || match rng::instantiate_from_seed(&seed48) {
                 Ok(()) => 0,
                 Err(error) => error.code,
-            }
-        });
+            },
+        );
         let descriptor = PqcoreEntropyCallbackDescriptor {
             context: core::ptr::null_mut(),
             fill: Some(test_entropy_fill),
         };
-        measure(report, "DRBG set_entropy_callback", || {
-            match rng::instantiate_from_callback(descriptor) {
+        measure(
+            report,
+            "DRBG set_entropy_callback",
+            || match rng::instantiate_from_callback(descriptor) {
                 Ok(()) => 0,
                 Err(error) => error.code,
-            }
-        });
-        measure(report, "DRBG reseed (32 B seed)", || {
-            match rng::reseed_from_seed(&seed32) {
+            },
+        );
+        measure(
+            report,
+            "DRBG reseed (32 B seed)",
+            || match rng::reseed_from_seed(&seed32) {
                 Ok(()) => 0,
                 Err(error) => error.code,
-            }
-        });
+            },
+        );
         let mut random = [0_u8; 32];
         measure(report, "random bytes (32)", || {
             match rng::generate(&mut random) {
@@ -791,8 +807,10 @@ mod harness {
             {
                 return;
             }
-            measure(report, "SLH-DSA-SHA2-128f hash_sign", || {
-                match ops::slhdsa128f_hash::hash_sign(
+            measure(
+                report,
+                "SLH-DSA-SHA2-128f hash_sign",
+                || match ops::slhdsa128f_hash::hash_sign(
                     &mut rbg,
                     sk128f.as_secret_slice(),
                     &msg,
@@ -802,37 +820,21 @@ mod harness {
                 ) {
                     Ok(_) => 0,
                     Err(error) => error.code,
-                }
-            });
+                },
+            );
             measure(report, "SLH-DSA-SHA2-128f hash_verify", || {
-                match ops::slhdsa128f_hash::hash_verify(
-                    &pk[..32],
-                    &msg,
-                    &[],
-                    0x01,
-                    &sig[..17088],
-                ) {
+                match ops::slhdsa128f_hash::hash_verify(&pk[..32], &msg, &[], 0x01, &sig[..17088]) {
                     Ok(()) => 0,
                     Err(error) => error.code,
                 }
             });
             sig[17088 - 1] ^= 0xFF;
-            measure(
-                report,
-                "SLH-DSA-SHA2-128f hash_verify (tampered)",
-                || {
-                    match ops::slhdsa128f_hash::hash_verify(
-                        &pk[..32],
-                        &msg,
-                        &[],
-                        0x01,
-                        &sig[..17088],
-                    ) {
-                        Ok(()) => 1,
-                        Err(_) => 0,
-                    }
-                },
-            );
+            measure(report, "SLH-DSA-SHA2-128f hash_verify (tampered)", || {
+                match ops::slhdsa128f_hash::hash_verify(&pk[..32], &msg, &[], 0x01, &sig[..17088]) {
+                    Ok(()) => 1,
+                    Err(_) => 0,
+                }
+            });
             pqcore_secret::zeroize_volatile(&mut pk[..32]);
             pqcore_secret::zeroize_volatile(&mut sig[..17088]);
         }

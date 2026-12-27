@@ -71,15 +71,18 @@ script reserves exactly its row and the Rust shim guard reads the same table.
 
 | Platform | Declared budget | Measured worst case | Evidence |
 | --- | ---: | ---: | --- |
-| `qemu_riscv32` | 327,680 B (320 KiB) | per-operation matrix 302,196 B (FN-DSA-1024 keygen); static worst path 299,008 B; whole boot 48,244 B (`0xBC74`) | `run-firmware-riscv32`, `run-firmware-riscv32-measure`, `make -f Makefile.pqfw stack-riscv32` |
-| `qemu_riscv64` | 327,680 B (320 KiB) | per-operation matrix 302,256 B (FN-DSA-1024 keygen); static worst path 299,248 B; whole boot 46,776 B (`0xB6B8`) | `run-firmware-riscv64`, `run-firmware-riscv64-measure`, `make -f Makefile.pqfw stack-riscv64` |
+| `qemu_riscv32` | 65,536 B (64 KiB floor) | per-operation matrix max 48,852 B (FN-DSA-1024 keygen, 2026-12-27); whole boot 45,844 B (`0xB314`) of 64 KiB | `run-firmware-riscv32`, `run-firmware-riscv32-measure`, `make -f Makefile.pqfw stack-riscv32` |
+| `qemu_riscv64` | 65,536 B (64 KiB floor) | per-operation matrix max 40,312 B (HQC-256 encaps, 2026-12-27; FN-DSA-1024 keygen 35,120 B); normal boot PASS | `run-firmware-riscv64`, `run-firmware-riscv64-measure`, `make -f Makefile.pqfw stack-riscv64` |
 | `qemu_arm_mps2` | 65,536 B (64 KiB floor) | boot verified; exact figures in `docs/PLATFORMS.md` | `run-firmware-arm-cortexm3`, `make -f Makefile.pqfw stack-arm` |
 | `host_sim` (x86-64) | 131,072 B (128 KiB) | host measurement harness (2 MiB mmap stack): ML-DSA-87 keygen 228,040 B; the 192 KiB RAM region leaves 64 KiB free at 128 KiB, so larger operations stay host-measurable but are not admitted by the host_sim image | `measure-pqcore`, `docs/ALGORITHM_DEMONSTRATION.md`, `docs/plans/STACK_BUDGET.md` §8.3 |
 | Product RV32/RV64 (part TBD) | 65,536 B floor | no datasheet, so no raise is allowed (decision 3); 131,072 B recommended once a >= 256 KiB SRAM part is selected | `docs/plans/STACK_BUDGET.md` §8.3 |
 
-The qemu rows are bring-up declarations, not product budgets: they exist so
-the whole operation matrix can execute in CI instead of being refused by the
-guard. The floor stays asserted in every linker script.
+Update (2026-12-27): FN-DSA keygen was refactored to a caller-owned static
+workspace in PQCore (`KeygenWorkspace` leased from static BSS in the RV shim).
+RV32/RV64 measurement images were re-run from real builds; FN-DSA-512/1024
+keygen measured 41,812/48,852 B (RV32) and 28,080/35,120 B (RV64), status
+`0x00000000`, and all 117 measured ops fit within 64 KiB on both targets. The
+temporary 320 KiB qemu bring-up budgets were lowered back to the 64 KiB floor.
 
 ## Consequences
 

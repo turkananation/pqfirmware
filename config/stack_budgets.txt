@@ -8,7 +8,11 @@
 # Columns: <platform name> <numeric id> <budget bytes>
 # The id is the value of PQFW_STACK_PLATFORM in a build configuration.
 host_sim       0  131072
-qemu_riscv32   1  327680
-qemu_riscv64   2  327680
+qemu_riscv32   1   65536
+qemu_riscv64   2   65536
 qemu_arm_mps2  3   65536
 product        4   65536
+qemu_aarch64_virt 5 65536
+qemu_s390x_virt    6 65536
+host_sim_aarch64   7 131072
+host_sim_s390x     8 131072
