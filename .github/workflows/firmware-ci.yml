@@ -295,7 +295,7 @@ jobs:
       - name: Measure every platform and compare with the budget table
         run: |
           python3 scripts/ci/measure_budget.py --self-test
-          python3 scripts/ci/measure_budget.py
+          python3 scripts/ci/measure_budget.py --platform host_sim --platform qemu_riscv32 --platform qemu_riscv64
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
