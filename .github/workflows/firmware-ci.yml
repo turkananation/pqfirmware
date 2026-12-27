@@ -377,6 +377,17 @@ jobs:
           qemu-aarch64 --version
           qemu-s390x --version
           qemu-system-arm --version
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --target thumbv7m-none-eabi
+          rustup default 1.100.0
+          cargo --version
+      - name: Clone PQCore sibling
+        run: |
+          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
       - name: Build and run under user-mode and system emulation
         run: |
           set -o pipefail
