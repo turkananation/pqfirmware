@@ -1,6 +1,6 @@
 # Capabilities at a glance
 
-Status snapshot, 2026-12-23. This is a readable inventory of what PQFirmware can
+Status snapshot, 2026-12-30. This is a readable inventory of what PQFirmware can
 do today and what evidence backs it. It is not a compliance result: no
 hardware has been tested and no FIPS 140-3, CC, EUCC or MISRA claim is made.
 
@@ -26,9 +26,11 @@ PQCore (`pqcore-module`), not here.
 - PQCore provides the hash and signature operations through an injected
   function table. A freestanding image without a table fails closed instead of
   trusting anything.
-- RV32 secure boot verifies SHA3-256 + LMS/HSS inside the 64 KiB stack budget
-  (whole boot measured at 19,336 bytes). ML-DSA is being re-bound now that
-  PQCore's verify fits in 46,228 bytes.
+- RV32 secure boot verifies SHA3-256 + LMS, HSS and ML-DSA-65 inside the 64 KiB
+  stack budget (normal whole boot 45,844 B `0xB314`; RV64 43,160 B `0xA898`).
+  ML-DSA-44/65/87, ML-KEM, SLH-DSA, LMS/HSS and experimental/non-approved
+  FN-DSA/HQC are all exposed through the shim engine table and measured under
+  64 KiB (123 RV32 ops, 119 RV64 ops, max 39,844 B / 40,312 B HQC-256 encaps).
 
 ## Platforms actually executed
 
@@ -71,9 +73,10 @@ FPGA and ASIC flows are build/config only; see `HARDWARE_EVIDENCE.md` and
 - **Memory:** 64 KiB normative stack, 16 KiB CSP region, no heap, per-target
   linker scripts.
 
-Last recorded suite: 4,094 host checks (4,166 linked against real PQCore),
-ASan/UBSan clean, all QEMU targets green. See `BOOT_AND_SIMULATION.md` and
-`POST_BOOT_IMPLEMENTATION.md` for per-target evidence.
+Last recorded suite: 5,654 checks, 0 failures (`make -f Makefile.pqfw test-pqcore`,
+2026-12-30), ASan/UBSan clean on prior recorded runs, qemu RV32/RV64/ARM/AArch64
+green. See `BOOT_AND_SIMULATION.md` and `POST_BOOT_IMPLEMENTATION.md` for
+per-target evidence.
 
 ## Two host-simulation trees
 

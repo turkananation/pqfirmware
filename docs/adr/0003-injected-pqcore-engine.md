@@ -33,9 +33,10 @@ Current bindings:
 | --- | --- |
 | Host tests | `pqcore_host_engine`; `test-pqcore` links the real `libpqcore_ffi.a` |
 | Host freestanding ELF | null table; every crypto path fails closed |
-| qemu RV32 | full `PqcoreEngineApi` table bound to `rust/pqcore_rv32_shim` (38 of the 40 `pqcore.h` C functions; `module_integrity_check_embedded` and `module_reseed` are not exported; experimental FN-DSA/HQC entries have no table slot) |
-| qemu RV64 | the same shim engine table (`bsp/qemu_riscv64/boot.cpp` calls `shim_engine_api()`) |
-| qemu ARM MPS2 | No engine bound; it runs the shared application session only |
+| qemu RV32 | full 97-entry `PqcoreEngineApi` table bound to `rust/pqcore_rv32_shim`, including ML-DSA-87, ML-KEM, SLH-DSA, LMS/HSS and the experimental/non-approved FN-DSA and HQC entries; four hash helpers (`pqfw_shim_sha384`, `pqfw_shim_sha512`, `pqfw_shim_sha3_384`, `pqfw_shim_sha3_512`) are shim-only exports with no table slot |
+| qemu RV64 | the same shim engine table (`bsp/qemu_riscv64/boot.cpp` calls `shim_engine_api()`), 119 measured operations |
+| qemu ARM MPS2, AArch64 virt | the same shim engine table (`bsp/qemu_arm_mps2/boot.cpp`, `bsp/qemu_aarch64_virt/boot.cpp` call `shim_engine_api()`), 117 measured operations each |
+| qemu s390x virt | the same shim engine table where the shim target is linked (`bsp/qemu_s390x_virt/boot.cpp` calls `shim_engine_api()`) |
 
 ## Consequences
 

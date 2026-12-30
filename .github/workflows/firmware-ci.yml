@@ -107,9 +107,7 @@ jobs:
         if: matrix.platform == 'qemu_riscv32' || matrix.platform == 'qemu_riscv64' || matrix.platform == 'qemu_arm_mps2' || matrix.platform == 'qemu_aarch64_virt'
         # The shim's Cargo path dependencies resolve to ../pqcore.
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore" 
       - name: Boot and assert the platform matrix
         run: python3 scripts/ci/boot_matrix.py --platform ${{ matrix.platform }}
       - name: Upload boot log and stack high-water
@@ -140,9 +138,7 @@ jobs:
           cargo --version
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Run the live-PQCore suite and publish the check count
         run: python3 scripts/ci/live_pqcore.py
       - name: Upload evidence
@@ -172,9 +168,7 @@ jobs:
           rustup default 1.100.0
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Measure the C ABI matrix and publish the table
         run: python3 scripts/ci/capability_demo.py
       - name: Upload evidence
@@ -206,9 +200,7 @@ jobs:
           rustup default 1.100.0
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Build the RV32 image and the host replay tool
         run: |
           make -f Makefile.pqfw firmware-riscv32
@@ -250,9 +242,7 @@ jobs:
           cargo --version
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Build PQCore C ABI (independent verifier)
         run: make -f Makefile.pqfw pqcore-engine
       - name: Capture, verify and cross-check the quote
@@ -289,9 +279,7 @@ jobs:
           cargo --version
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Measure every platform and compare with the budget table
         run: |
           python3 scripts/ci/measure_budget.py --self-test
@@ -341,9 +329,7 @@ jobs:
           verilator --version
       - name: Clone PQCore sibling (CSR model lives there)
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Build the CSR model and run the co-simulation suite
         run: |
           set -o pipefail
@@ -385,9 +371,7 @@ jobs:
           cargo --version
       - name: Clone PQCore sibling
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
       - name: Build and run under user-mode and system emulation
         run: |
           set -o pipefail
@@ -419,15 +403,9 @@ jobs:
         # check_abi_sync.py needs the real headers; a missing sibling fails
         # rather than being skipped.
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git clone --depth 1 https://github.com/turkananation/pqforge_hal "$GITHUB_WORKSPACE/../pqforge_hal"
-          git -C "$GITHUB_WORKSPACE/../pqforge_hal" fetch --depth 1 origin 86799c4c29104966d7c4f47a9ef9b7bcf7b07ae2
-          git -C "$GITHUB_WORKSPACE/../pqforge_hal" checkout --detach 86799c4c29104966d7c4f47a9ef9b7bcf7b07ae2
-          git clone --depth 1 https://github.com/turkananation/pqfoundry "$GITHUB_WORKSPACE/../pqfoundry"
-          git -C "$GITHUB_WORKSPACE/../pqfoundry" fetch --depth 1 origin 6cb3ad29197286eacc09e7b46c26740c35716644
-          git -C "$GITHUB_WORKSPACE/../pqfoundry" checkout --detach 6cb3ad29197286eacc09e7b46c26740c35716644
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
+          git clone --depth 1 --branch main https://github.com/turkananation/pqforge_hal "$GITHUB_WORKSPACE/../pqforge_hal"
+          git clone --depth 1 --branch main https://github.com/turkananation/pqfoundry "$GITHUB_WORKSPACE/../pqfoundry"
       - name: Check the ABI mirrors
         run: |
           set -o pipefail

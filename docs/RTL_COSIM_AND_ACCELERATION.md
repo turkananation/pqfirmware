@@ -230,14 +230,16 @@ Command and observed output:
 ```sh
 make -f Makefile.pqfw run-firmware-riscv32
 # pmp: PASS (rodata RO, csp RW/NX, guard no-access)
-# traps: ticks=0x00000009 ... faults=0x00000002
+# traps: ticks=0x00000009 ... faults=0x00000003
 # traps: PASS
 # boot: PASS
-# stack high-water: 0x0000b5b4 of 65536 bytes
+# stack high-water: 0x0000b314 of 0x00010000 bytes
 ```
 
-The high-water includes the ML-DSA-65 verify re-bound in item 1 of
-`POST_BOOT_IMPLEMENTATION.md` (46,516 bytes of the 64 KiB budget).
+The 2026-12-30 normal-image whole-boot high-water is 45,844 bytes of the 64 KiB
+budget (`0xB314`); RV64 is 43,160 bytes (`0xA898`). The ML-DSA-65 verify row
+itself measures 15,380 B RV32 / 15,704 B RV64 (see
+`ALGORITHM_DEMONSTRATION.md` §10.4).
 
 ```sh
 make -f Makefile.pqfw test

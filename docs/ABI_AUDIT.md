@@ -577,9 +577,10 @@ algorithm: u8, reserved: [u8; 3] }`.
 - Enables: ATE-side validation of the same 256-byte PQFW image the firmware
   boots, using the already-written `pqfoundry-image` (`lib.rs:307,360`).
 - Risk: signature verification uses ML-DSA/LMS through pqcore path crates;
-  no secret leaves; the RV32 shim measures ML-DSA-65 verify at 45,284 B and
-  ML-DSA-87 at 47,236 B (`ALGORITHM_DEMONSTRATION.md` §10.4).
-  `image_len` must be bounds-checked against the header's `image_size`.
+  no secret leaves; the RV32 shim measures ML-DSA-65 verify at 15,380 B and
+  ML-DSA-87 at 16,276 B (RV64 15,704 / 16,520 B;
+  `ALGORITHM_DEMONSTRATION.md` §10.4). `image_len` must be bounds-checked
+  against the header's `image_size`.
 - HSS P0: no (verify only).
 
 ### P2 - secondary, needs design
@@ -841,12 +842,14 @@ Grouped by family; every symbol is named.
 5. **HSS P0 exit criteria**: which exports become allowed once the fix lands -
    LMS sign only, or HSS sign too? This audit recommends LMS sign with a
    reservation token and no HSS sign until separately reviewed.
-6. **RV32 stack budget for signing**: ML-DSA-65 *verify* measures 45,284 B
-   and ML-DSA-87 verify 47,236 B of the 64 KiB budget
-   (`ALGORITHM_DEMONSTRATION.md` §10.4; PQCore's own ML-DSA-87 figure is
-   46,228 B). What is the
-   measured budget for ML-DSA-87 sign and LMS/HSS sign? If they do not fit,
-   they must stay host/accelerator-only.
+6. **RV32 stack budget for signing/verify (updated 2026-12-30)**: the shim
+   measures ML-DSA-65 verify 15,380 B (RV64 15,704 B), ML-DSA-87 verify
+   16,276 B (16,520 B), ML-DSA-87 sign 15,876 B (16,312 B), FN-DSA-1024 sign
+   29,180 B (26,168 B), and LMS/HSS verify 17,272/17,352 B (17,872/18,016 B).
+   Every measured RV32/RV64 operation fits the 64 KiB budget; the largest is
+   HQC-256 encaps at 39,844 B (RV32) / 40,312 B (RV64). LMS/HSS *signing* is
+   still not exposed because PQCore exports verify only and HSS P0 is
+   unresolved, not because of stack.
 7. **Keccak/SHAKE**: does the firmware service layer need them, or only the
    accelerator HAL and pqverify? This determines whether P-1/P-2 are pqcore
    ABI or firmware-local.

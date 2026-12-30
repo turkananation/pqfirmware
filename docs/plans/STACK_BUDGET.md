@@ -1,22 +1,40 @@
 # Stack budget plan (per-platform budgets, reduction options, decision matrix)
 
-- Status: plan. Measurements are qemu/host only; no silicon, no selected MCU
-  part, no datasheet numbers. Nothing here is a certification, timing or
-  side-channel claim.
-- Implementation status (2026-12-23, branch `budget-impl`): **step 1 is
-  implemented** - the per-platform budget plumbing, the Rust-aware static
-  gate and the bounded-dynamic-frame handling. Steps 2-6 are not: they are
-  PQCore algorithm work or owner decisions. The declared budgets of §8.3 are
-  now the rows of `config/stack_budgets.txt`, recorded in ADR 0008 and
-  `docs/MEMORY_MAP.md`.
-- Update (2026-12-27, measured): FN-DSA-512/1024 keygen moved to caller-owned
-  static-BSS workspace in PQCore (`KeygenWorkspace` leased by RV shim, no heap,
-  no algorithm change). RV32/RV64 real measurements: FN-DSA-512/1024 keygen
-  41,812/48,852 B (RV32) and 28,080/35,120 B (RV64), status 0; all 117 measured
-  ops under 65,536 B on both targets. `qemu_riscv32`/`qemu_riscv64` budgets
-  lowered back to 65,536 B. Sections below keep the 2026-12-23 analysis as
-  historical context.
-- Date: 2026-12-23
+- Status: superseded analysis with current 2026-12-27/30 status recorded here.
+  Measurements are qemu/host only; no silicon, no selected MCU part, no
+  datasheet numbers. Nothing here is a certification, timing or side-channel
+  claim.
+- Current status (2026-12-30): **all measured operations fit the 64 KiB floor
+  on qemu RV32/RV64, ARM MPS2 and AArch64 virt**. The 2026-12-23 320 KiB plan
+  and its breakdown tables in sections 2-8.2 are retained below only as
+  clearly labelled historical analysis; they are superseded by the 2026-12-27
+  PQCore workspace/stack reductions and the 2026-12-30 re-verification.
+  - `qemu_riscv32`: 123 measured operations, all status 0, max 39,844 B
+    (HQC-256 encaps); normal whole boot 45,844 B (`0xB314`) of 65,536 B.
+  - `qemu_riscv64`: 119 measured operations, all status 0, max 40,312 B
+    (HQC-256 encaps); normal whole boot 43,160 B (`0xA898`) of 65,536 B.
+  - FN-DSA keygen is now 20,356/28,148 B (RV32 FN-DSA-512/1024) and
+    20,928/28,720 B (RV64), after moving the NTRU solver scratch to the
+    caller-owned `KeygenWorkspace` leased from static BSS. FN-DSA-1024 sign is
+    29,180 B (RV32) / 26,168 B (RV64).
+  - ML-KEM uses caller-owned `MlKemKeygenWorkspace`, `MlKemEncapsWorkspace`
+    and `MlKemDecapsWorkspace` leased from static BSS; max keygen is
+    14,836/15,080 B, encaps 7,988/8,424 B, decaps 7,956/8,264 B.
+  - ML-DSA max keygen/sign/verify is 16,772/15,876/16,276 B (RV32) and
+    17,192/16,312/16,520 B (RV64); SLH-DSA-SHAKE max sign is 13,156/13,864 B;
+    LMS/HSS verify is 17,272/17,352 B (RV32) and 17,872/18,016 B (RV64).
+  - `qemu_arm_mps2` and `qemu_aarch64_virt` each record 117 operations, max
+    39,892/40,344 B (HQC-256 encaps), `expected_over_budget: []`.
+  - `host_sim` records 44 operations, max ML-DSA-87 keygen 291,304 B
+    (x86-64 indicator only; `enforce_budget: false`).
+  - `config/stack_budgets.txt` keeps `qemu_riscv32`/`qemu_riscv64` at 65,536 B;
+    the temporary 320 KiB qemu bring-up budgets were removed. The authoritative
+    measured baselines are `scripts/ci/stack_budget.json`; the measured matrix
+    is `docs/ALGORITHM_DEMONSTRATION.md` §10.4.
+- Historical date of the analysis below: 2026-12-23. Earlier worktree notes
+  mentioning a shadow header `/tmp/opencode/fixed-include` applied only to an
+  old checkout that did not compile; the current tree builds directly without
+  any shadow header.
 - Related: [ADR 0002](../adr/0002-64kib-stack-budget.md) (64 KiB floor),
   [ADR 0008](../adr/0008-per-platform-stack-budget.md) (per-platform budget),
   [ALGORITHM_DEMONSTRATION.md](../ALGORITHM_DEMONSTRATION.md) (measured matrix),
@@ -25,40 +43,41 @@
 
 ## 1. Summary
 
-The 64 KiB floor stays normative for every platform. The measurements show
-three distinct populations of operations:
+The 64 KiB floor stays normative for every platform. At the 2026-12-23
+snapshot, operations fell into three populations: those already inside the
+floor; those over the floor due to fixed maxima larger than the parameter set
+needs (SLH-DSA sign, ML-DSA keygen/sign); and those over the floor because of
+large algorithm working sets (FN-DSA keygen/sign, HQC). That analysis led to
+the workspace/stack refactor completed on 2026-12-27:
 
-1. **Already inside the floor** - every ML-KEM operation, every ML-DSA verify
-   (worst 47,236 B), SLH-DSA keygen/verify, FN-DSA verify, LMS/HSS. The whole
-   secure boot is 48,244 B. The floor is not in question for these.
-2. **Over the floor because of fixed-size scratch that is larger than the
-   parameter set needs** - SLH-DSA sign (77,880 B; a 49,856-byte
-   `MAX_SIGNATURE` buffer for a 17,088-byte signature) and ML-DSA keygen/sign
-   (116,948-192,804 B; `MAX_K`/`MAX_L`/`MAX_MATRIX` arrays dominate every
-   parameter set). These are fixable at the source; SLH-DSA sign fits the floor
-   after one change of exactly 32,768 B.
-3. **Over the floor by 2-4.5x because the algorithm's working set is
-   intrinsically large** - FN-DSA keygen/sign (178,988-296,068 B) and HQC
-   (101,772-169,516 B), plus ML-DSA sign after the cheap fixes. These need
-   either a per-platform budget (ADR 0008) or a static scratch arena; they can
-   never be squeezed into 64 KiB by frame tuning alone.
+1. **Already inside the floor at that time** - ML-KEM, ML-DSA verify, SLH-DSA
+   keygen/verify, FN-DSA verify, LMS/HSS. The whole secure boot was over 48,000
+   B in the measurement image; it is now 45,844 B (RV32) / 43,160 B (RV64).
+2. **Fixed by parameter/max-buffer reductions** - SLH-DSA sign and ML-DSA
+   keygen/sign/verify were reduced so their current maxima are 13,156 B (SLH
+   sign RV32), 16,772 B (ML-DSA keygen RV32) and 16,276 B (ML-DSA verify RV32).
+3. **Fixed by caller-owned static-BSS workspaces** - FN-DSA keygen
+   (`KeygenWorkspace`) and ML-KEM keygen/encaps/decaps
+   (`MlKemKeygenWorkspace`, `MlKemEncapsWorkspace`,
+   `MlKemDecapsWorkspace`) no longer hold their large working sets on the
+   stack. HQC reductions bring its worst operation (HQC-256 encaps) to
+   39,844 B (RV32) / 40,312 B (RV64), the largest measured qemu operation.
 
-Recommended declared budgets (§8.3):
-
-| Platform | Recommended declared budget |
-| --- | ---: |
-| `qemu_riscv32` | 327,680 B (320 KiB), floor still asserted |
-| `qemu_riscv64` | 327,680 B (320 KiB), floor still asserted |
-| `qemu_arm_mps2` | 65,536 B (64 KiB floor; the shim is not linked) |
-| `host_sim` | 131,072 B (128 KiB; 320 KiB needs the RAM region enlarged) |
-| Product RV32/RV64 (part TBD) | 65,536 B floor; 131,072 B recommended once a >= 256 KiB SRAM part is selected |
-
-The first three implementation steps (§9): make the budget plumbing and the
-static gate honest per platform; remove the `MAX_SIGNATURE` frame from SLH-DSA
-sign; then stream the ML-DSA matrix `A` and parameter-size the ML-DSA work
-vectors.
+The current declared budgets are the rows of `config/stack_budgets.txt`:
+65,536 B for `qemu_riscv32`, `qemu_riscv64`, `qemu_arm_mps2`,
+`qemu_aarch64_virt` and the product default; 131,072 B for `host_sim` (a
+measurement harness platform, `enforce_budget: false`). No platform needs a
+budget above 64 KiB for any measured shim operation. The historical 2026-12-23
+recommendations (320 KiB qemu budgets, 128 KiB host, conditional product raises)
+are retained in section 8.3 as superseded history only.
 
 ## 2. Method and evidence chain
+
+> **Historical 2026-12-23 analysis (superseded).** Sections 2 through 8.2
+> describe the pre-reduction measurements, reconstruction method, breakdowns
+> and candidate budgets from the 2026-12-23 `budget-impl` snapshot. They are
+> kept for audit history only and do not describe the current tree.
+
 
 ### 2.1 What was rebuilt
 
@@ -597,85 +616,53 @@ current RV32 image; a product image is smaller). So a 64 KiB floor needs a
 a ~512 KiB part. These are *minimum* numbers with zero margin; add the
 project's margin (25% suggested) before selecting a part.
 
-### 8.3 Recommended final budget table
+### 8.3 Budget table (current, 2026-12-30)
 
-| Platform | Budget | Evidence |
+| Platform | Declared/current budget | Current measured evidence |
 | --- | ---: | --- |
-| `qemu_riscv32` | **327,680** | Largest measured shim op 296,608 + 512 + 1,024 = 298,144; 29,536 B margin. 1 MiB RAM: 580,980 B used, 467,596 free. Floor still asserted. |
-| `qemu_riscv64` | **327,680** | Same op set; 462,408 B used of 1 MiB. |
-| `qemu_arm_mps2` | **65,536** | The shim is not linked on ARM; only the C++ image runs, so no shim measurement applies. Cortex-M3 MPU needs power-of-two regions and `MpuPolicy` caps the stack at 64 KiB. |
-| `host_sim` | **131,072** | Fits the 192 KiB RAM region with 64 KiB free; the host measurement harness uses its own 2 MiB mmap stack, so larger ops are still measured on the host. 327,680 requires enlarging the RAM region to >= 384 KiB. |
-| Product RV32/RV64 (part TBD) | **65,536 floor** | No datasheet, so no raise is allowed (ADR 0008 decision 3). 131,072 is the recommended declaration once a >= 256 KiB SRAM part is selected; 327,680 only if FN-DSA/HQC-decaps are product requirements on a >= 512 KiB part. |
+| `qemu_riscv32` | **65,536 B** | 123 measured ops, max 39,844 B (HQC-256 encaps); normal whole boot 45,844 B (`0xB314`); 19,692 B headroom |
+| `qemu_riscv64` | **65,536 B** | 119 measured ops, max 40,312 B (HQC-256 encaps); normal whole boot 43,160 B (`0xA898`); 22,376 B headroom |
+| `qemu_arm_mps2` | **65,536 B** | 117 measured ops in `stack_budget.json`, max 39,892 B (HQC-256 encaps) |
+| `qemu_aarch64_virt` | **65,536 B** | 117 measured ops in `stack_budget.json`, max 40,344 B (HQC-256 encaps) |
+| `host_sim` | **131,072 B** declaration (`enforce_budget: false`) | 44 measured rows, max ML-DSA-87 keygen 291,304 B on the harness's 2 MiB mmap stack; x86-64 indicator only |
+| Product RV32/RV64 (part TBD) | **65,536 B floor** | No datasheet, so no raise is allowed (ADR 0008 decision 3); every measured shim operation fits the floor, so no raise is currently needed |
 
-The qemu numbers are bring-up declarations, not product budgets; they exist so
-the whole matrix can execute in CI instead of being refused by the guard. The
-64 KiB floor remains asserted in every linker script.
+The temporary 327,680 B qemu budgets from the 2026-12-23 plan were lowered back
+to 65,536 B after the 2026-12-27 refactor. The 64 KiB floor remains asserted in
+every linker script.
 
-## 9. Ordered implementation plan
+## 9. Ordered implementation plan (historical plan and completion record)
 
-Each step is independent enough to land and verify alone. "Verify" always
-includes: rebuild the RV32 and RV64 measurement images, re-run the per-op
-matrix, update the `need` table in `stack.rs`, run the host test suite and the
-no-heap gate, and re-run `check_stack_budget.py` for every platform budget.
+The 2026-12-23 plan below was completed in two stages: the per-platform budget
+plumbing and Rust-aware static gate on 2026-12-23, then the PQCore algorithm
+stack reductions and caller-owned workspaces on 2026-12-27 (PQCore `main`,
+workspace refactor `9c69537`). All measured operations now fit
+the 64 KiB floor; the architecture-specific steps 2-6 are superseded history.
 
-**Step 1 - make the budget plumbing and the static gate honest.** *(implemented
-2026-12-23 on `budget-impl`)*
-- [x] Introduce one generated per-platform budget constant consumed by
-  `config.hpp`, all four linker scripts, `stack.rs` and
-  `check_stack_budget.py --budget`; the floor is the default when no platform
-  is selected. The declared rows are the ones recommended in §8.3.
-- [x] Teach the static checker about Rust: it now reconstructs RISC-V frames
-  from the ELF prologues (`addi sp,sp,-N`, `lui/addi/sub sp,sp,r`) for the
-  symbols defined by the Rust static library, and resolves RISC-V call edges
-  (`jal`, `auipc+jalr`, tail `j`). The method is documented in the script and
-  in §2.2.
-- [x] Fix the current gate failure: the four `dynamic,bounded` frames
-  (`pqfw_app_verify_image`, `verify_lms`, `verify`, `ImageVerifier::verify`)
-  are bounded outgoing-argument frames. The checker now accepts
-  `dynamic,bounded` (the reported size is the maximum) and still fails plain
-  `dynamic` (VLA/alloca).
-- Expected saving: none. Verification: `check-stack` PASS per platform,
-  `check-no-heap` PASS, guard table unchanged.
+- [x] **Step 1 - platform plumbing and static gate.** `config/stack_budgets.txt`
+  feeds `config.hpp`, all linker scripts, `stack.rs` and
+  `check_stack_budget.py`; `check-stack` and `check-no-heap` pass per platform.
+- [x] **Step 2 - SLH-DSA sign MAX_SIGNATURE frame removed.** Current SLH-DSA
+  sign max is 13,156 B (RV32) / 13,864 B (RV64).
+- [x] **Step 3 - ML-DSA streamed/parameter-sized work vectors.** Current
+  ML-DSA keygen max is 16,772 B (RV32) / 17,192 B (RV64), sign max
+  15,876/16,312 B, verify max 16,276/16,520 B.
+- [x] **Step 4 - HQC per-set sizing/reductions.** Current HQC max is 39,844 B
+  (RV32) / 40,312 B (RV64) at HQC-256 encaps.
+- [x] **Step 5 - ML-DSA sign buffer reuse.** Current sign fits well under the
+  floor on both targets.
+- [x] **Step 6 - FN-DSA and ML-KEM workspaces.** FN-DSA keygen uses
+  `KeygenWorkspace` (NTRU solver scratch moved off the stack, same algorithm,
+  no heap, zeroized on drop); ML-KEM keygen/encaps/decaps use
+  `MlKemKeygenWorkspace`/`MlKemEncapsWorkspace`/`MlKemDecapsWorkspace`. The RV
+  shim leases static BSS (`SCRATCH` union, `lease_fndsa_*`, `lease_mlkem_*`)
+  fail-closed and zeroizes on release. FN-DSA keygen is now 20,356/28,148 B
+  (RV32) and 20,928/28,720 B (RV64). No per-platform budget raise is needed.
 
-**Step 2 - SLH-DSA sign: remove the `MAX_SIGNATURE` frame.**
-- Replace `[u8; MAX_SIGNATURE]` (`engine.rs:183`) with a parameter-sized buffer
-  or a chunked compare of the redundant signature.
-- Expected: 77,880 -> 45,112 B for 128f (exact array arithmetic), the first
-  over-budget operation to fit the floor. Side effects: one PQCore change and
-  a host test; no ABI change.
-- Verify: the SLH sign row of the measure matrix <= 64,000 B; roundtrip and
-  fault-injection tests still pass.
-
-**Step 3 - ML-DSA: stream `A` and parameter-size the work vectors.**
-- Use the existing verify pattern (`recompute_w1`, `engine.rs:1088-1105`) in
-  keygen and sign to drop the 57,344 B `matrix` (`engine.rs:312, 503`).
-- Convert `ScrubPolys<MAX_*>` to `ScrubPolys<P::K/P::L>` (or a const-generic
-  helper) and `encode_keypair`'s `t1/t0`.
-- Expected: -57,344 exact on every ML-DSA keygen/sign path, plus -19 KiB
-  (44), -10 KiB (65), 0 (87) from parameter sizing. ML-DSA-44/65 keygen then
-  land near 40/54 KiB.
-- Side effects: extra SHAKE expansion in sign (measure the cycle cost), more
-  monomorphized code (measure text growth), no ABI change.
-- Verify: ML-DSA rows, host tests, text size delta.
-
-**Step 4 - HQC per-set sizing (128/192).**
-- Slice the `MAX_VEC_BYTES`/`MAX_WORDS` buffers to the `Shape` values. This is
-  a slicing change in a crate already parameterized by `Shape`.
-- Expected: HQC-128 vectors -69%, mul 65,968 -> ~20 KiB; HQC-192 -38%.
-  HQC-256 unchanged.
-- Verify: all HQC rows, implicit-rejection tests.
-
-**Step 5 - ML-DSA sign buffer aliasing.**
-- `s1/s2/t0` in place, `z` into `y`, `finish_attempt` aliases.
-- Expected: -30 to -46 KiB on ML-DSA sign; 65/87 sign land near 80/107 KiB.
-- Verify: differential signatures against the current build, all tamper rows.
-
-**Step 6 - decide the >128 KiB population.**
-- If FN-DSA/HQC decaps are product requirements: either declare 256-320 KiB
-  per platform (RAM evidence in §8.2), or implement the static arena (§5.4,
-  §6.2) with a zeroize registration and an in-use guard. Otherwise keep them
-  host/accelerator-only and document the refusal.
-- This is an owner decision, not a code decision.
+Verification for the current record: `python3 scripts/gen_stack_budget.py
+--check`; `python3 scripts/ci/measure_budget.py --platform qemu_riscv32` and
+`qemu_riscv64`; the RV32/RV64 measurement and normal qemu runs; and
+`make -f Makefile.pqfw test-pqcore`.
 
 ## 10. What is not measurable here, and what hardware would unblock
 
@@ -719,27 +706,30 @@ product budgets.
 ## Appendix A - Reproducing the numbers
 
 ```sh
-# measurement image with -fstack-usage (RV32; RV64 is the same with the rv64 target)
-make -f Makefile.pqfw firmware-riscv32-measure \
-  CPPFLAGS="-I/tmp/opencode/fixed-include -Iinclude" \
-  CXXFLAGS="-O2 -g -fstack-usage"
-qemu-system-riscv32 -machine virt -bios none \
-  -kernel build-pqfw/rv32-measure/pqfw_firmware_rv32_measure.elf -nographic
+# measurement images (no shadow header needed on the current tree)
+make -f Makefile.pqfw firmware-riscv32-measure firmware-riscv64-measure
+make -f Makefile.pqfw run-firmware-riscv32-measure
+make -f Makefile.pqfw run-firmware-riscv64-measure
+make -f Makefile.pqfw run-firmware-riscv32
+make -f Makefile.pqfw run-firmware-riscv64
+
+# authoritative baseline JSON and budget consistency
+python3 scripts/gen_stack_budget.py --check
+python3 scripts/ci/measure_budget.py --platform qemu_riscv64
 
 # product images and SRAM maps
-make -f Makefile.pqfw firmware-riscv32 firmware-riscv64 firmware-arm-cortexm3 \
-  CPPFLAGS="-I/tmp/opencode/fixed-include -Iinclude"
+make -f Makefile.pqfw firmware-riscv32 firmware-riscv64 firmware-arm-cortexm3
 riscv64-unknown-elf-size -A build-pqfw/rv32/pqfw_firmware_rv32.elf
 riscv64-unknown-elf-size -A build-pqfw/rv64/pqfw_firmware_rv64.elf
 arm-none-eabi-size -A build-pqfw/arm/pqfw_firmware_cortexm3.elf
 
-# the current static gate (C++ only)
-make -f Makefile.pqfw stack CPPFLAGS="-I/tmp/opencode/fixed-include -Iinclude"
+# static budget gate
+make -f Makefile.pqfw check-stack
 ```
 
-The call-graph reconstruction (`/tmp/opencode/stack_analysis.py` in this
-analysis) is not committed; its method is documented in §2.2 so it can be
-re-implemented in `scripts/` as part of Step 1.
+The historical call-graph reconstruction (`/tmp/opencode/stack_analysis.py`
+from the 2026-12-23 analysis) was not committed; its method is documented in
+§2.2 for audit history only.
 
 ## Appendix B - Source references
 

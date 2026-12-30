@@ -211,8 +211,8 @@ HSS anchor is treated as durable, and the firmware does not enable HSS signing.
 - Provisioning resume after power loss at every step on the real flash/OTP.
 - No secret in any exported attestation, log or transport frame (challenger
   re-verifies the public digest only).
-- Whole-boot stack high-water on the final RV32 image (currently 46,516 of
-  65,536 bytes in qemu with ML-DSA).
+- Whole-boot stack high-water on the final RV32 image (45,844 of 65,536 bytes
+  / `0xB314` in the 2026-12-30 qemu RV32 normal image; RV64 43,160 B / `0xA898`).
 
 ### 4.5 Host and instruments
 

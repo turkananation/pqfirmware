@@ -61,6 +61,46 @@ There is no heap region. The linker script discards `.heap*` and `.malloc*`
 and asserts `!DEFINED(malloc)`, `!DEFINED(_Znwm)`, `!DEFINED(_ZdlPv)`.
 `scripts/check_no_heap.py` additionally scans the ELF symbols and sections.
 
+## Static BSS workspaces (no heap)
+
+The stack-heavy PQCore operations use caller-owned workspace types rather than
+large stack frames or heap allocation. On the RV32/RV64 shim,
+`rust/pqcore_rv32_shim/src/workspace.rs` owns one static BSS union `SCRATCH`
+(largest variant **266,240 B = 0x41000**) and a single fail-closed RAII lease
+guarded by an `AtomicBool`. The union fields cover SLH-DSA signing, ML-DSA
+keygen/sign/verify, FN-DSA sign/keygen (`KeygenWorkspace` holds the NTRU solver
+scratch), HQC keygen/encaps/decaps, and ML-KEM
+keygen/encaps/decaps (`MlKemKeygenWorkspace`, `MlKemEncapsWorkspace`,
+`MlKemDecapsWorkspace`). A lease is refused with `PQCORE_INTERNAL` /
+`DETAIL_WORKSPACE_BUSY` (`0x53435231`, "SCR1") if another operation holds it;
+the workspace is volatile-zeroized when acquired and again on drop, on every
+exit path. The union is never type-punned and every field is plain
+integer/byte arrays. All lifetimes are static, so the whole workspace region is
+in `.bss` in the same PMP-protected RW non-executable data segment as the rest
+of the image.
+
+The RV32 image also links the C++ self-exercise scratch
+`crypto_self_exercise.cpp:g_scratch` (**112,496 B**), a separate static BSS
+object used by host/self-test drivers. Measured ELF layout on the 2026-12-30
+builds:
+
+| Section | RV32 | RV64 |
+| --- | ---: | ---: |
+| `.text` | 1,002,152 | 1,013,904 |
+| `.rodata` | 88,160 | (in text) |
+| `.data` | 71,832 | 464 |
+| `.bss` (incl. `SCRATCH` and `g_scratch`) | 379,256 | 379,040 |
+| `.csp_ram` | 16,384 | 0 |
+| `.stack_guard` | 4,096 | 4,096 |
+| `.stack` | 65,536 | 65,536 |
+| `.canary` | 4,096 | 0 |
+
+The `.bss` total is dominated by `SCRATCH` (266,240 B) and
+`g_scratch` (112,496 B), not by the stack; this is the RAM trade-off of the
+static workspace design. `SCRATCH` lives below the `.stack_guard` page, the
+stack sits above the guard, and `.canary` is above the stack on RV32. There
+is still no heap and no allocator symbol in any image.
+
 ## MMIO window
 
 The 64 KiB accelerator window at `0x30000000` is defined by the generated

@@ -215,9 +215,12 @@ Every key command goes through `CryptoService` over `PqcoreKeyService`
   refusal latches the service, zeroizes the vault and returns
   `kEntropyFailure` (every later request is `kFaultLatched`).
 - LMS/HSS signing is not exposed: the HSS P0 key-reuse remediation has not
-  landed and PQCore's C ABI has no LMS signer. FN-DSA and HQC are not reachable
-  from firmware because PQCore exports them only as Rust crates, not through
-  the C ABI.
+  landed and PQCore's C ABI has no LMS signer.
+- FN-DSA and HQC keygen/sign/verify/encaps/decaps are exported by the
+  authoritative C ABI (`pqcore_fndsa*`, `pqcore_hqc*`) and are bound in the
+  shim engine table and measured by the shim matrix. They remain experimental
+  and non-approved (service indicator 1) and are not exposed as `KeyKind`
+  selectors in this key service / transport command surface.
 
 ## 7. Quote request
 

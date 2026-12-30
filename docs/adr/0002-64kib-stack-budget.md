@@ -14,20 +14,21 @@ An earlier architecture sketch reserved 40 KiB for the stack.
 implements 64 KiB.
 
 Measured values are not budgets. The roadmap records that ML-KEM's measured
-worst case is at most 40 KiB, and `docs/POST_BOOT_IMPLEMENTATION.md` records
-19,336 bytes (`0x4B88`) of high-water for the whole RV32 boot with LMS and HSS
-verification. ML-DSA-65 on RV32 was measured at 119,060 bytes
-(`0x1D114`) and re-measured at 117,892 bytes (`0x1CC84`) before PQCore reduced
-its own RV32 high-water; the current BSP and shim comments report 46,228 bytes
-after that reduction. Those PQCore-side numbers are reported in comments, not
-re-measured by this repository.
+worst case is at most 40 KiB. The 2026-12-23 pre-refactor figures (whole RV32
+boot 48,244 B measurement / 46,612 B normal, ML-DSA-87 verify 47,236 B) are
+superseded by the 2026-12-27 workspace/stack reductions. Current measurements
+(`docs/ALGORITHM_DEMONSTRATION.md`, `scripts/ci/stack_budget.json`,
+re-verified 2026-12-30):
 
-*(Superseded 2026-12-23: the current whole RV32 boot is 46,612 B (`0xB614`)
-in the normal image and 48,244 B (`0xBC74`) in the measurement image. The
-46,228 B PQCore figure is its ML-DSA-87 verify measurement
-(`pqcore/docs/RESULTS.md:35,71`); the firmware shim closure measures
-ML-DSA-65 verify at 45,284 B and ML-DSA-87 verify at 47,236 B on RV32.
-`docs/ALGORITHM_DEMONSTRATION.md` records the current numbers.)*
+- Normal whole RV32 boot: **45,844 B (`0xB314`)** of 65,536 B (19,692 B
+  headroom); normal whole RV64 boot: **43,160 B (`0xA898`)** (22,376 B
+  headroom).
+- RV32 / RV64 ML-DSA-65 verify: **15,380 B / 15,704 B**; ML-DSA-87 verify:
+  **16,276 B / 16,520 B**.
+- The largest measured qemu operation is HQC-256 encaps at **39,844 B** (RV32)
+  / **40,312 B** (RV64); every one of the 123 RV32 and 119 RV64 operations
+  fits the 64 KiB floor. FN-DSA-1024 keygen is 28,148 / 28,720 B and
+  ML-KEM-1024 keygen is 14,836 / 15,080 B.
 
 ## Decision
 

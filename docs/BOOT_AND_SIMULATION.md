@@ -62,10 +62,14 @@ link-time dependency on PQCore.
   `pqcore_mldsa87_verify`, `pqcore_lms_verify` or `pqcore_hss_verify`.
   LMS/HSS have no context parameter, so the header prefix and payload are
   staged into a bounded buffer and verified as one message.
-- The RV32 engine table binds SHA3-256, ML-DSA-65, LMS and HSS. ML-DSA-65 was
-  re-bound after PQCore cut its RV32 verify stack to 46,228 bytes; the measured
-  whole-boot high-water is `0xB5B4` = 46,516 bytes of the 64 KiB budget. The
-  shim does not yet export ML-DSA-87.
+- The RV32 engine table binds the full shim `PqcoreEngineApi` (97 entries):
+  SHA-256/SHA3-256/SHAKE/Keccak, ML-DSA-44/65/87, ML-KEM-512/768/1024,
+  SLH-DSA (all SHA2/SHAKE parameter sets plus 128f hash variants), LMS/HSS
+  verify, and experimental/non-approved FN-DSA and HQC. The shim also exports
+  the four shim-only hash extensions (`pqfw_shim_sha384/512`,
+  `pqfw_shim_sha3_384/512`). The fresh 2026-12-30 RV32 normal whole-boot
+  high-water is `0xB314` = 45,844 bytes of the 64 KiB budget (RV64 `0xA898` =
+  43,160 B).
 - The service indicator (0 approved / 1 non-approved) is recorded, not
   overridden.
 - The freestanding image passes a null engine table and fails closed; the

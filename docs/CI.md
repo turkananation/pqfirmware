@@ -300,34 +300,33 @@ results are recorded here.
 | abi-surface | `make -f Makefile.pqfw check-abi` | `check_abi_sync: PASS (pqcore.h, pqforge_hal_regs.hpp, pqfoundry.h)`; all four mirrors PASS |
 | abi-surface | `scripts/sync-pqforge-hal-regs.sh --check` | `pqforge_hal register header and provenance are in sync (v0.3.0-1-g86799c4)`, exit 0 |
 | boot-matrix | `python3 scripts/ci/boot_matrix.py --platform host_sim` | PASS, exit 0 |
-| boot-matrix | `python3 scripts/ci/boot_matrix.py --platform qemu_riscv32` | PASS, qemu exit 0, stack high-water 46,628 B of 65,536 B |
-| boot-matrix | `python3 scripts/ci/boot_matrix.py --platform qemu_riscv64` | PASS, qemu exit 0 |
+| boot-matrix | `python3 scripts/ci/boot_matrix.py --platform qemu_riscv32` | PASS, qemu exit 0, stack high-water 45,844 B (`0xB314`) of 65,536 B |
+| boot-matrix | `python3 scripts/ci/boot_matrix.py --platform qemu_riscv64` | PASS, qemu exit 0, stack high-water 43,160 B (`0xA898`) of 65,536 B |
 | boot-matrix | `python3 scripts/ci/boot_matrix.py --platform qemu_arm_mps2` | PASS, qemu exit 0 |
 | protocol-conformance | `python3 scripts/ci/protocol_conformance.py --rv32 --self-test` | host and RV32 responses identical to the golden transcript (3 entries); comparator self-test detected the mutated byte; PASS |
 | fault-injection | `python3 scripts/ci/fault_injection.py` | `fault-injection`: 1909 checks, 0 failures; `fault-injection-asan`: 1909 checks, 0 failures; PASS |
 | verilator-cosim | `make -f Makefile.pqfw test-verilator-cosim` | PQCore model testbench `PASS: 112 MMIO checks`; suite 5588 checks, 0 failures, PASS |
 | cross-arch | `make -f Makefile.pqfw run-firmware-aarch64 run-firmware-s390x run-firmware-arm-cortexm3` | exit 0; aarch64 and big-endian s390x under qemu-user, Cortex-M3 under qemu-system-arm (`boot: PASS`) |
 | fuzz-protocol (nightly) | `python3 scripts/ci/fuzz_protocol.py --runs 2000` and `--max-total-time 30` | three corpus seeds all valid frames; both the run-count and the time-budget paths fuzzed under ASan+UBSan with no crash, PASS |
-| capability-demo | `MAKEFLAGS="-o pqcore-engine" python3 scripts/ci/capability_demo.py` | `RESULT: PASS (0 failure(s))`, 44/44 measured rows PASS (ML-DSA 44/65/87, ML-KEM 512/768/1024, SLH-DSA-128f, hashes, random, LMS/HSS); worst stack ML-DSA-87 keygen 228,040 B; heap peak 0 on every row |
+| capability-demo | `MAKEFLAGS="-o pqcore-engine" python3 scripts/ci/capability_demo.py` | `RESULT: PASS (0 failure(s))`, 44/44 measured rows PASS (ML-DSA 44/65/87, ML-KEM 512/768/1024, SLH-DSA-128f, hashes, random, LMS/HSS); worst stack ML-DSA-87 keygen 291,304 B; heap peak 0 on every row |
 | live-pqcore | `python3 scripts/ci/live_pqcore.py` | 5654 checks, 0 failures, `make` exit 0, PASS (this also ran the `pqcore-engine` target) |
-| measure-budget | `MAKEFLAGS="-o pqcore-engine" python3 scripts/ci/measure_budget.py --platform host_sim --update-baseline` then without `--update-baseline` | 44 measured operations, worst ML-DSA-87 keygen 228,040 B, 8 recorded over-budget operations, re-check PASS |
-| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv64` | re-run against the recorded baseline: PASS (57 operations) |
-| boot-matrix | `python3 scripts/ci/boot_matrix.py --all` | all four platforms PASS on HEAD `ec0ee6f`; RV32 stack high-water 46,628 B of 65,536 B |
-| protocol-conformance | `python3 scripts/ci/protocol_conformance.py --rv32 --self-test` | re-run on HEAD `ec0ee6f`: host and RV32 identical, comparator self-test run, PASS |
-| attestation-e2e | `python3 scripts/ci/attestation_e2e.py` | re-run on HEAD `ec0ee6f`: independent LMS verify code=0, measurement matches the ELF-extracted image, PASS |
-| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv32 --update-baseline` | 61 measured operations, 23 over budget (matching ADR/ALGORITHM_DEMONSTRATION), worst FN-DSA-1024 keygen 296,068 B; baseline recorded |
-| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv64 --update-baseline` | 57 measured operations, 23 over budget, worst FN-DSA-1024 keygen 296,608 B; baseline recorded |
+| measure-budget | `MAKEFLAGS="-o pqcore-engine" python3 scripts/ci/measure_budget.py --platform host_sim --update-baseline` then without `--update-baseline` | 44 measured operations, worst ML-DSA-87 keygen 291,304 B, `expected_over_budget: []`, re-check PASS |
+| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv64` | re-run against the recorded baseline: PASS (119 operations, all status 0, max 40,312 B HQC-256 encaps) |
+| boot-matrix | `python3 scripts/ci/boot_matrix.py --all` | all four platforms PASS on `main`; RV32 stack high-water 45,844 B (`0xB314`), RV64 43,160 B (`0xA898`) |
+| protocol-conformance | `python3 scripts/ci/protocol_conformance.py --rv32 --self-test` | re-run on `main`: host and RV32 identical, comparator self-test run, PASS |
+| attestation-e2e | `python3 scripts/ci/attestation_e2e.py` | re-run on `main`: independent LMS verify code=0, measurement matches the ELF-extracted image, PASS |
+| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv32 --update-baseline` | 123 measured operations, all status 0, 0 over budget (max 39,844 B HQC-256 encaps); baseline recorded |
+| measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv64 --update-baseline` | 119 measured operations, all status 0, 0 over budget (max 40,312 B HQC-256 encaps); baseline recorded |
 | measure-budget | `python3 scripts/ci/measure_budget.py --platform qemu_riscv32` | re-run against the recorded baseline: PASS (the comparison path) |
 | measure-budget | `python3 scripts/ci/measure_budget.py --self-test` | PASS (8 cases: new over-budget, growth, exact limit, stale over-budget, unknown op, unmeasured op) |
 
 The `verilator-cosim` validation first hit a pre-existing host-suite failure
 (`tests/unit/test_key_service.cpp` used key kind `7` while calling it a shared
-secret; `7` is ML-KEM-1024, the shared secret is `4`). The tree now carries the
-one-line correction (`KeyKind::kSharedSecret`, commit `ec0ee6f`); the suite
-then passed with 0 failures. No check was removed or weakened.
+secret; `7` is ML-KEM-1024, the shared secret is `4`). The tree carries the
+one-line correction (`KeyKind::kSharedSecret`); the suite passes with 0 failures. No check was removed or weakened.
 
 The host measurement runs used `MAKEFLAGS="-o pqcore-engine"` while the
 PQCore sibling was busy with its own gate; `pqcore-engine` itself was later
 run plainly by the live-pqcore job. Everything else above ran the plain
-target. Validation was done on HEAD `ec0ee6f`.
+target. Validation was done on `main` with PQCore `main` (re-verified 2026-12-30).
 

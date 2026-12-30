@@ -96,12 +96,9 @@ jobs:
           cargo --version
       - name: Clone PQCore sibling
         # The RV32 shim's Cargo path dependencies resolve to ../pqcore.
-        # PQCore is public, and the
-        # checkout should be pinned to a commit instead of the default branch.
+        # PQCore is public; use main.
         run: |
-          git clone --depth 1 https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore"
-          git -C "$GITHUB_WORKSPACE/../pqcore" fetch --depth 1 origin 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
-          git -C "$GITHUB_WORKSPACE/../pqcore" checkout --detach 9c69537eb3b4ba50031fe4ae7a1e6137108594d0
+          git clone --depth 1 --branch main https://github.com/turkananation/pqcore "$GITHUB_WORKSPACE/../pqcore" 
       - name: Boot RV32IMAC
         run: |
           make -f Makefile.pqfw run-firmware-riscv32 > rv32-boot.log 2>&1

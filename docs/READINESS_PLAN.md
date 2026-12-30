@@ -1,6 +1,6 @@
 # Firmware readiness plan (ordered)
 
-Status: plan, 2026-12-23. Host simulation only; no hardware claim.
+Status: plan, updated 2026-12-30. Host simulation and qemu only; no hardware claim.
 
 This is the ordered list of what must fully happen before the firmware can be
 called ready. Each item records its owner repository, its prerequisite, the
@@ -10,8 +10,8 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 | # | Item | Owner | Prerequisite | State |
 | --- | --- | --- | --- | --- |
 | 1 | Close the HSS P0 key reuse before any stateful signing ships | pqcore (`pqcore-lms`) | PQCore remediation agent | In remediation |
-| 2 | Finish RV32 ML-DSA binding and record the whole-boot stack; keep LMS/HSS fallback | pqfirmware | PQCore verify at 46,228 B | **Done**: `secure boot: PASS (ML-DSA-65)`, whole boot 46,612 / 65,536 B |
-| 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | **Partial**: firmware done and host-tested; live PQCore roundtrip blocked by PQCore keygen/verify |
+| 2 | Finish RV32 ML-DSA binding and record the whole-boot stack; keep LMS/HSS fallback | pqfirmware | PQCore ML-DSA verify fits 64 KiB (15,380 B RV32) | **Done**: `secure boot: PASS (ML-DSA-65)`, whole boot 45,844 / 65,536 B |
+| 3 | Expose key generation and signing in the firmware service layer | pqfirmware + pqcore FFI | none (PQCore has the operations) | **Done**: firmware bound and host-tested, live `test-pqcore` 5654 checks 0 failures |
 | 4 | Build the first accelerator datapath (Keccak, then NTT) and prove firmware <-> RTL co-simulation in Verilator | pqcore RTL + pqfirmware | PQCore remediation agent releases the tree | Blocked |
 | 5 | Make SIMD selection explicit on host targets and measure it; document RV32 as scalar | pqfirmware + pqcore features | none | **Done**: `tests/unit/test_simd.cpp` proves the host selects SSE2/AVX2; RV32IMAC is scalar |
 | 6 | Provision a production root (PUF/OTP, wrapped keys) and reissue trust anchors | pqfirmware + pqfoundry | Secure-element part, PUF characterization | **Software path done** (models + tests); hardware path blocked |
@@ -28,10 +28,10 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
 
 - Evidence: `make -f Makefile.pqfw run-firmware-riscv32` prints
   `secure boot: PASS (ML-DSA-65)`, the tampered-image check is rejected and
-  the whole-boot stack high-water is `0xB614` = 46,612 of 65,536 bytes.
-  (`46,228 B` in the prerequisite column is PQCore's own ML-DSA-87 verify
-  measurement, not the firmware's ML-DSA-65 figure; the firmware shim closure
-  measures ML-DSA-65 verify at 45,284 B.)
+  the whole-boot stack high-water is `0xB314` = 45,844 of 65,536 bytes
+  (19,692 B headroom). The RV32 shim measures ML-DSA-65 verify at 15,380 B
+  (RV64 15,704 B) and ML-DSA-87 verify at 16,276 B (RV64 16,520 B); both are
+  exported through the engine table. RV64 whole boot is 43,160 B (`0xA898`).
 - Keep LMS/HSS as alternative signature algorithms in the image header.
 
 ## 3. Key generation and signing service - done (host-tested; live PQCore path in `test-pqcore`)
@@ -49,9 +49,12 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
   keygen/encaps/decaps, SLH-DSA-128f keygen/sign/verify, export-public and
   key-release. LMS/HSS signing stays a typed refusal: PQCore's C ABI exports
   verification only and the HSS P0 key-reuse remediation has not landed
-  (deferred by policy, not forgotten). FN-DSA and HQC are Rust-crate-only in
-  PQCore with no C ABI export, so firmware cannot reach them; adding them
-  needs new PQCore FFI exports.
+  (deferred by policy, not forgotten). FN-DSA and HQC are now exposed through
+  authoritative C ABI exports (`pqcore_fndsa512/1024_*`,
+  `pqcore_hqc128/192/256_*`) bound in `PqcoreEngineApi` and the RV shim engine
+  table, and measured by the shim matrix. They remain experimental and
+  non-approved (service results carry indicator 1) and are not enabled in the
+  firmware key-service command surface.
 - Every key is a typed key-slot handle. `KeyVault` keeps secret bytes only in
   the CSP storage the owner supplies (the RV32 command session links a
   14,688-byte array into `.csp_ram`); `export-public` returns only the stored
@@ -71,25 +74,18 @@ unblocked items; the rest are explicitly blocked, not silently skipped.
   through keygen -> sign -> verify -> export-public and checks that only
   public data is in a response; `test_pqcore_key_service` runs the same path
   against the real PQCore engine in `test-pqcore` and records per-op stack.
-- External blocker (PQCore, not firmware): the linked PQCore snapshot fails its
-  own key operations. `pqcore_mldsa65_keygen` returns an error,
-  `pqcore_mldsa65_verify` returns `PQCORE_AUTHENTICATION_FAILED` for a
-  signature made with the matching key, and the pre-existing ML-DSA-65/87 and
-  ML-KEM-768 PCTs plus the attestation ML-DSA signer also fail. The firmware
-  test is neither weakened nor skipped: it asserts the real roundtrip and
-  reports the failure (`test-pqcore` is red until PQCore is fixed). Per-op
-  stack numbers therefore cannot be produced yet; the measurement harness is
-  in `test_pqcore_binding.cpp` and prints them when the operations succeed.
-- Evidence (this host): `make -f Makefile.pqfw test` -> 5,555 checks in the
-  current suite (the recorded green run had 0 failures; the current re-gate
-  reports 7 failures in `tests/unit/test_key_service.cpp`);
-  `test-sanitize` -> 5,555 checks, 0 failures (ASan/UBSan, recorded);
-  `run-firmware-riscv32` -> boot PASS, stack high-water 46,612 of 65,536
-  bytes; `run-firmware-riscv64` -> boot PASS (46,776 bytes); `check-no-heap`
-  and `check-layers` PASS. `test-pqcore` -> cannot be rebuilt against the
-  current pqcore checkout (it does not compile: unresolved import
-  `pqcore_hash`); the last recorded run was 5,466 checks, 9 failures, all
-  from the PQCore blocker above.
+- The earlier PQCore roundtrip blocker is resolved: the linked checkout
+  (PQCore `main`, including the 2026-12-27 workspace refactor
+  `9c69537`) passes the live engine tests. `pqcore_mldsa65_keygen`/`verify`
+  roundtrip succeeds, and the firmware test asserts the real operation without
+  weakening or skipping any check.
+- Evidence (2026-12-30): `make -f Makefile.pqfw test-pqcore` ->
+  `5654 checks, 0 failures`, `RESULT: PASS`; `run-firmware-riscv32` -> boot
+  PASS, stack high-water 45,844 of 65,536 bytes (`0xB314`);
+  `run-firmware-riscv64` -> boot PASS, 43,160 bytes (`0xA898`);
+  `check-no-heap` and `check-layers` PASS; `python3
+  scripts/gen_stack_budget.py --check` PASS. Earlier 5,466 / 9-failure and
+  5,555 / 7-failure records are historical pre-fix runs.
 
 ## 4. Accelerator datapath and co-simulation
 
@@ -112,7 +108,7 @@ target feature macros at compile time, and `tests/unit/test_simd.cpp` proves the
 host x86-64 build selects SSE2 or AVX2 by checking the counting kernel's
 `vector_ops > 0` (with the scalar remainder still covering every word).
 RV32IMAC compiles the scalar path: no vector extension exists.
-`make -f Makefile.pqfw test` -> 5,555 checks (current suite count).
+`make -f Makefile.pqfw test` -> 5,654 checks (2026-12-30 current suite count).
 
 ## 6. Production root and trust anchors
 
@@ -138,8 +134,8 @@ Command and observed result:
 
 ```sh
 make -f Makefile.pqfw test
-# pqfw layered host tests: 5555 checks (current suite count)
-# RESULT: PASS (recorded green run)
+# pqfw layered host tests: 5654 checks (current suite count)
+# RESULT: PASS
 ```
 
 The happy path derives the root, KEK, journal MAC key and attestation key,

@@ -7,9 +7,10 @@
 // pqfw Error value that failed.
 //
 // The RV32 secure boot supports LMS, HSS and ML-DSA-65: all fit the
-// declared 64 KiB stack (ADR 0008). ML-DSA-65 verify was re-bound after PQCore reduced
-// its RV32 stack high-water from 116,484 to 46,228 bytes; LMS/HSS stay as the
-// hash-based alternatives and the image header selects the algorithm.
+// declared 64 KiB stack (ADR 0008). The shim measures ML-DSA-65 verify at
+// 15,380 B on RV32 (15,704 B on RV64); the normal RV32 whole-boot high-water
+// is 0xB314 = 45,844 B of 65,536 B. LMS/HSS stay as the hash-based
+// alternatives and the image header selects the algorithm.
 //
 // This proves a real bare-metal RV32 secure-boot code path. qemu is not the
 // device: no timing, power, tamper or accelerator behaviour is exercised.
@@ -168,8 +169,8 @@ int verify_hss_image(const pqfw::abi::PqcoreEngineApi& api) {
                       pqfw::bsp::kRv32HssSignedImageSku);
 }
 
-// ML-DSA-65 verify is now stack-feasible on RV32: PQCore reduced its
-// high-water from 116,484 to 46,228 bytes, inside the 64 KiB floor.
+// ML-DSA-65 verify is stack-feasible on RV32: the shim measures 15,380 B
+// (15,704 B on RV64), well inside the 64 KiB floor (whole boot 45,844 B).
 int verify_mldsa_image(const pqfw::abi::PqcoreEngineApi& api) {
   return verify_image(api, pqfw::bsp::kRv32SignedImage.data(),
                       static_cast<pqfw::u32>(pqfw::bsp::kRv32SignedImage.size()),

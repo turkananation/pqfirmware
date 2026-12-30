@@ -12,23 +12,23 @@ ADR 0002 locked a single normative 64 KiB stack budget for every supported
 operation, enforced by the linker reservation, `scripts/check_stack_budget.py`
 and compile-time asserts. That was correct while every bound operation fit.
 
-New measurements (`docs/ALGORITHM_DEMONSTRATION.md`, 2026-12-23) show
-approved software operations whose stack need exceeds 64 KiB on the x86-64
-host:
+The original 2026-12-23 measurements showed operations whose stack need
+exceeded 64 KiB on the x86-64 host and on RV32 (for example ML-DSA-87 keygen
+at 228,040 B host and FN-DSA-1024 keygen at 296,068 B RV32). Those were the
+pre-refactor figures and are superseded by the 2026-12-27 workspace/stack
+reductions. Current measurements (`docs/ALGORITHM_DEMONSTRATION.md` §10.4,
+`scripts/ci/stack_budget.json`):
 
-| Operation | Measured stack (x86-64 host) | Of 65,536 B |
-| --- | ---: | ---: |
-| ML-DSA-87 keygen | 228,040 B | 348% |
-| SLH-DSA-128f sign | 124,008 B | 189% |
-| ML-DSA-87 verify | 48,392 B | 74% |
-| ML-KEM-1024 keygen | 45,896 B | 70% |
+- Host: 44 measured rows, worst ML-DSA-87 keygen 291,304 B (x86-64 indicator
+  only; `host_sim` has `enforce_budget: false`).
+- RV32: 123 measured operations all within 64 KiB, worst HQC-256 encaps
+  39,844 B; normal whole boot 45,844 B (`0xB314`).
+- RV64: 119 measured operations all within 64 KiB, worst HQC-256 encaps
+  40,312 B; normal whole boot 43,160 B (`0xA898`).
+- ARM MPS2 and AArch64 virt: 117 measured operations each, worst 39,892 B /
+  40,344 B (HQC-256 encaps), all within 64 KiB.
 
-RV32 has its own numbers, measured separately: ML-DSA-65 verify 45,284 B,
-ML-DSA-87 verify 47,236 B and the whole boot 48,244 B (`0xBC74`, measurement
-build) / 46,612 B (`0xB614`, normal build) - about 29% of the budget in
-headroom on the normal image. RV64's whole boot is 46,776 B (`0xB6B8`) after
-the shim closure. Per-op RV32/RV64
-numbers for the remaining algorithms are recorded in
+Per-op RV32/RV64 numbers for every algorithm are recorded in
 `docs/ALGORITHM_DEMONSTRATION.md` §10.4.
 
 Host numbers are not target numbers, and a measurement is not a budget
@@ -71,18 +71,23 @@ script reserves exactly its row and the Rust shim guard reads the same table.
 
 | Platform | Declared budget | Measured worst case | Evidence |
 | --- | ---: | ---: | --- |
-| `qemu_riscv32` | 65,536 B (64 KiB floor) | per-operation matrix max 48,852 B (FN-DSA-1024 keygen, 2026-12-27); whole boot 45,844 B (`0xB314`) of 64 KiB | `run-firmware-riscv32`, `run-firmware-riscv32-measure`, `make -f Makefile.pqfw stack-riscv32` |
-| `qemu_riscv64` | 65,536 B (64 KiB floor) | per-operation matrix max 40,312 B (HQC-256 encaps, 2026-12-27; FN-DSA-1024 keygen 35,120 B); normal boot PASS | `run-firmware-riscv64`, `run-firmware-riscv64-measure`, `make -f Makefile.pqfw stack-riscv64` |
-| `qemu_arm_mps2` | 65,536 B (64 KiB floor) | boot verified; exact figures in `docs/PLATFORMS.md` | `run-firmware-arm-cortexm3`, `make -f Makefile.pqfw stack-arm` |
-| `host_sim` (x86-64) | 131,072 B (128 KiB) | host measurement harness (2 MiB mmap stack): ML-DSA-87 keygen 228,040 B; the 192 KiB RAM region leaves 64 KiB free at 128 KiB, so larger operations stay host-measurable but are not admitted by the host_sim image | `measure-pqcore`, `docs/ALGORITHM_DEMONSTRATION.md`, `docs/plans/STACK_BUDGET.md` §8.3 |
-| Product RV32/RV64 (part TBD) | 65,536 B floor | no datasheet, so no raise is allowed (decision 3); 131,072 B recommended once a >= 256 KiB SRAM part is selected | `docs/plans/STACK_BUDGET.md` §8.3 |
+| `qemu_riscv32` | 65,536 B (64 KiB floor) | 123 measured ops, max 39,844 B (HQC-256 encaps); normal whole boot 45,844 B (`0xB314`) of 64 KiB | `run-firmware-riscv32`, `run-firmware-riscv32-measure`, `make -f Makefile.pqfw check-stack` |
+| `qemu_riscv64` | 65,536 B (64 KiB floor) | 119 measured ops, max 40,312 B (HQC-256 encaps); normal whole boot 43,160 B (`0xA898`) of 64 KiB | `run-firmware-riscv64`, `run-firmware-riscv64-measure`, `make -f Makefile.pqfw check-stack` |
+| `qemu_arm_mps2` | 65,536 B (64 KiB floor) | 117 measured ops, max 39,892 B (HQC-256 encaps), `expected_over_budget: []` | `scripts/ci/stack_budget.json`, `run-firmware-arm-cortexm3` |
+| `qemu_aarch64_virt` | 65,536 B (64 KiB floor) | 117 measured ops, max 40,344 B (HQC-256 encaps), `expected_over_budget: []` | `scripts/ci/stack_budget.json`, `run-firmware-aarch64` |
+| `host_sim` (x86-64) | 131,072 B (128 KiB), `enforce_budget: false` | 44 measured rows on the harness's 2 MiB mmap stack; max ML-DSA-87 keygen 291,304 B (x86-64 indicator only) | `measure-pqcore`, `docs/ALGORITHM_DEMONSTRATION.md`, `docs/plans/STACK_BUDGET.md` §8.3 |
+| Product RV32/RV64 (part TBD) | 65,536 B floor | no datasheet, so no raise is allowed (decision 3); every measured shim operation fits the floor, so no raise is needed | `docs/plans/STACK_BUDGET.md` §8.3 |
 
-Update (2026-12-27): FN-DSA keygen was refactored to a caller-owned static
-workspace in PQCore (`KeygenWorkspace` leased from static BSS in the RV shim).
-RV32/RV64 measurement images were re-run from real builds; FN-DSA-512/1024
-keygen measured 41,812/48,852 B (RV32) and 28,080/35,120 B (RV64), status
-`0x00000000`, and all 117 measured ops fit within 64 KiB on both targets. The
-temporary 320 KiB qemu bring-up budgets were lowered back to the 64 KiB floor.
+Update (2026-12-27, re-verified 2026-12-30): the FN-DSA keygen workspace
+(`KeygenWorkspace`, holding the NTRU solver scratch) and ML-KEM
+keygen/encaps/decaps workspaces (`MlKemKeygenWorkspace`,
+`MlKemEncapsWorkspace`, `MlKemDecapsWorkspace`) are caller-owned and leased
+from static BSS in the RV shim (no heap, fail-closed leases, zeroized on
+release). Real qemu builds measure FN-DSA-512/1024 keygen at 20,356/28,148 B
+(RV32) and 20,928/28,720 B (RV64); FN-DSA-1024 sign is 29,180/26,168 B. All
+123 RV32 and 119 RV64 operations fit within 64 KiB, as do the 117 ARM/AArch64
+operations. The temporary 320 KiB qemu bring-up budgets were lowered back to
+the 64 KiB floor; `expected_over_budget` is empty on every enforced platform.
 
 ## Consequences
 
