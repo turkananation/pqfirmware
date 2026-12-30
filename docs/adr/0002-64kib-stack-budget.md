@@ -14,9 +14,8 @@ An earlier architecture sketch reserved 40 KiB for the stack.
 implements 64 KiB.
 
 Measured values are not budgets. The roadmap records that ML-KEM's measured
-worst case is at most 40 KiB. The 2026-12-23 pre-refactor figures (whole RV32
-boot 48,244 B measurement / 46,612 B normal, ML-DSA-87 verify 47,236 B) are
-superseded by the 2026-12-27 workspace/stack reductions. Current measurements
+worst case is at most 40 KiB. The 2026-12-23 pre-refactor boot/verify figures
+are superseded by the 2026-12-27 workspace/stack reductions. Current measurements
 (`docs/ALGORITHM_DEMONSTRATION.md`, `scripts/ci/stack_budget.json`,
 re-verified 2026-12-30):
 

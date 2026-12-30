@@ -12,12 +12,10 @@ ADR 0002 locked a single normative 64 KiB stack budget for every supported
 operation, enforced by the linker reservation, `scripts/check_stack_budget.py`
 and compile-time asserts. That was correct while every bound operation fit.
 
-The original 2026-12-23 measurements showed operations whose stack need
-exceeded 64 KiB on the x86-64 host and on RV32 (for example ML-DSA-87 keygen
-at 228,040 B host and FN-DSA-1024 keygen at 296,068 B RV32). Those were the
-pre-refactor figures and are superseded by the 2026-12-27 workspace/stack
-reductions. Current measurements (`docs/ALGORITHM_DEMONSTRATION.md` §10.4,
-`scripts/ci/stack_budget.json`):
+The original 2026-12-23 measurements (pre-refactor) showed several operations
+exceeding 64 KiB on the x86-64 host and on RV32; those figures are superseded by
+the 2026-12-27 workspace/stack reductions. Current measurements
+(`docs/ALGORITHM_DEMONSTRATION.md` §10.4, `scripts/ci/stack_budget.json`):
 
 - Host: 44 measured rows, worst ML-DSA-87 keygen 291,304 B (x86-64 indicator
   only; `host_sim` has `enforce_budget: false`).
@@ -86,8 +84,8 @@ from static BSS in the RV shim (no heap, fail-closed leases, zeroized on
 release). Real qemu builds measure FN-DSA-512/1024 keygen at 20,356/28,148 B
 (RV32) and 20,928/28,720 B (RV64); FN-DSA-1024 sign is 29,180/26,168 B. All
 123 RV32 and 119 RV64 operations fit within 64 KiB, as do the 117 ARM/AArch64
-operations. The temporary 320 KiB qemu bring-up budgets were lowered back to
-the 64 KiB floor; `expected_over_budget` is empty on every enforced platform.
+operations. The temporary qemu bring-up budget raise was rolled back to the
+64 KiB floor; `expected_over_budget` is empty on every enforced platform.
 
 ## Consequences
 
